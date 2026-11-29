@@ -3101,8 +3101,8 @@ test('storeLink: the url stays short and free of personal values (collector limi
   assert.equal(storeLink('https://s.team/a/1?utm_term=76561198000000000&utm_campaign=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop').url, 'https://s.team/a/1');
 });
 
-test('store_click: a click on a Steam link sends store, app_id and url at once with keepalive, with the campaign of the visit', async t => {
-  const { document } = browser('https://example.com/?utm_source=reddit&utm_campaign=demo');
+test('store_click: a click on a Steam link queues store, app_id and url with the campaign of the visit; pagehide sends it once with keepalive', async t => {
+  const { window, document } = browser('https://example.com/?utm_source=reddit&utm_campaign=demo');
   const click = clickable(document);
   const sent = [];
   t.mock.method(globalThis, 'fetch', async (_url, init) => { sent.push({ body: JSON.parse(init.body), init }); return { ok: true, status: 202 }; });
@@ -3110,7 +3110,11 @@ test('store_click: a click on a Steam link sends store, app_id and url at once w
   try {
     // A span inside the link: the nearest link on the path counts.
     click('click', [{ tagName: 'SPAN' }, anchor('https://store.steampowered.com/app/1234560/A_Short_Sail/?utm_source=site#x'), { tagName: 'BODY' }]);
-    // The send started in the click handler, before the page can leave.
+    // Nothing from the click handler: a keepalive fetch started there rejects on unload and was sent twice.
+    assert.equal(sent.length, 0);
+    window.dispatchEvent(new Event('pagehide'));
+    document.visibilityState = 'hidden';
+    await sdk.flush(true);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].init.keepalive, true);
     const events = sent[0].body.events;
@@ -3141,6 +3145,7 @@ test('store_click: middle click counts, a right click or another link does not, 
     click('click', [anchor('https://store.steampowered.com/app/7/')]);
     // A second button press that also fires click (older browsers) is not counted.
     click('click', [anchor('https://store.steampowered.com/app/8/')], 1);
+    await sdk.flush();
     const clicks = sent.flatMap(body => body.events).filter(event => event.event === 'store_click');
     assert.deepEqual(clicks.map(event => event.properties.app_id), ['42', '7']);
   } finally { sdk.destroy(); }

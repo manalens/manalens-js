@@ -94,8 +94,8 @@ export interface AnalyticsOptions {
    * `s.team/a/<id>`, `steam://store/<id>`). Properties `store` (`steam`),
    * `app_id`, and `url` (the link with only its UTM parameters). A left
    * click, a middle click, Enter on a focused link, and a click with a
-   * modifier key count. The event goes at once in a keepalive request, so it
-   * arrives also when the click leaves the page. Set false to send none.
+   * modifier key count. When the click leaves the page, the keepalive send
+   * on `pagehide` delivers it. Set false to send none.
    */
   storeClicks?: boolean;
   /** Events per request, default 30, from 1 to 50 (the collector takes at most 50). A full batch sends at once, except during a backoff wait after a failed send. */

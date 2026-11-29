@@ -354,12 +354,13 @@ modifier key (a new tab), a middle click, and Enter on a focused link count.
 A right click does not, and "Open in new tab" from the context menu cannot be
 seen. A second click on the same link within 1 second is not sent again.
 
-**Delivery before the page leaves.** The SDK sends the queue at once, in a
-`keepalive` request, from the click handler. A `keepalive` fetch completes
-after the page is gone (as for the `pagehide` send). The SDK does not use
-`sendBeacon`, because a beacon cannot send the `x-publishable-key` header. In
-a browser without `keepalive` fetch (Firefox before 133), the request can stop
-when the page leaves.
+**Delivery before the page leaves.** The event is queued like any other
+event. When the click leaves the page, the SDK sends the queue on `pagehide`
+in a `keepalive` request, which completes after the page is gone. When the
+link opens a new tab, the page stays and the normal timer sends it. The SDK
+does not use `sendBeacon`, because a beacon cannot send the
+`x-publishable-key` header. In a browser without `keepalive` fetch (Firefox
+before 133), the request can stop when the page leaves.
 
 **Not counted.** A click inside the Steam wishlist widget (an iframe from
 Steam) never reaches your page. Links to steamcommunity.com are not store

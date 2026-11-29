@@ -655,9 +655,12 @@ export class Analytics {
 
   /**
    * A click on a store page link (P-2903): `store_click` with `store`,
-   * `app_id` and `url`, then a keepalive send at once. The click often leaves
-   * the page; a keepalive fetch completes after the page is gone, and unlike
-   * sendBeacon it can send the x-publishable-key header. Never throws.
+   * `app_id` and `url`. It is queued like any event. When the click leaves
+   * the page, the `pagehide` keepalive send delivers it; a new tab (middle
+   * click, target=_blank) keeps the page, and the timer sends it. No send
+   * here: a keepalive fetch started in the click rejects in the page when it
+   * unloads, though the collector got it, and the batch then went again from
+   * the visibilitychange send (two identical requests in Chromium). Never throws.
    */
   private captureStoreClick(event: Event): void {
     try {
@@ -669,8 +672,7 @@ export class Analytics {
       // A double click is one click.
       if (this.lastStoreClick?.url === link.url && now - this.lastStoreClick.at < STORE_CLICK_REPEAT_MS) return;
       this.lastStoreClick = { url: link.url, at: now };
-      if (!this.enqueue('track', STORE_CLICK_EVENT, { store: link.store, app_id: link.app_id, url: link.url })) return;
-      void this.flush(true);
+      this.enqueue('track', STORE_CLICK_EVENT, { store: link.store, app_id: link.app_id, url: link.url });
     } catch { /* Never break a click on the site. */ }
   }
 
