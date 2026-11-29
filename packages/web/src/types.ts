@@ -1,6 +1,6 @@
 import type { TrackingOptions } from './tracking';
 import type { acquisitionKeys } from './attribution-contract';
-import type { AppInfo } from './app';
+import type { AppInfo, AppOptions } from './app';
 import type { LoggerOptions } from './logger';
 export type Traits = Record<string, string | number | boolean | null>;
 
@@ -150,8 +150,11 @@ export interface AnalyticsOptions {
    * `context.page`, no page views, and `sent_at` in each request. It feeds
    * the App filters and breakdowns (platform, storefront, version, build,
    * engine). An invalid object is dropped with a console warning.
+   * `store_app_id` is the Steam App ID of this build (1 to 10 digits; a whole
+   * number also works). A browser has no Steam API, so the game sets it. A
+   * bad value is dropped with a console warning; the rest is kept.
    */
-  app?: AppInfo;
+  app?: AppOptions;
   /**
    * Game mode for a browser or Electron game, default false. Needs a valid
    * `app` option: without one, game mode is off and a console warning says
@@ -179,16 +182,6 @@ export interface AnalyticsOptions {
    * the page is hidden or just after it becomes visible.
    */
   hangThresholdMs?: number;
-  /**
-   * Game mode: the Steam App ID of this build (P-2905), sent as
-   * `context.app.store_app_id` on every event. Set the demo's own App ID in
-   * the demo build and the base game's App ID in the full game, so the demo
-   * card can tell the two apart. 1 to 10 digits, as a string (a whole number
-   * also works). Any other value is dropped with a console warning. A browser
-   * has no Steam API, so the SDK cannot read it: set it by hand. Ignored, with
-   * a warning, outside game mode.
-   */
-  storeAppId?: string | number;
 }
 
 /** The request of link(): a Steam ticket from `GetAuthTicketForWebApi("manalens")`, as hex. */

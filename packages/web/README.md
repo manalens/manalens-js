@@ -131,7 +131,6 @@ analytics.track('signup_completed', { plan: 'starter' });
 | `game` | `false` | Game mode: `game_open`, `session_start` / `session_end` and captured errors. Needs `app`. See [Game mode](#game-mode). Snippet: `data-game="true"` |
 | `persistQueue` | `true` in game mode, else `false` | Keep unsent events in IndexedDB (else localStorage) for the next load. Needs `app`. See [Persistent queue](#persistent-queue). Snippet: `data-persist-queue` |
 | `hangThresholdMs` | `5000` | Game mode: a main thread blocked this many milliseconds is a hang (`game_hang`). `0` turns hang detection off; other values are kept between 1000 and 60000. See [Hangs](#hangs). Snippet: `data-hang-threshold-ms` |
-| `storeAppId` | none | Game mode: the Steam App ID of this build, sent as `context.app.store_app_id`. See [Steam App ID](#steam-app-id). Snippet: `data-store-app-id` |
 
 **Delivery.** Events wait in memory and are sent in batches. They go to
 browser storage only with the `persistQueue` option (a game with `app`; see
@@ -521,17 +520,19 @@ analytics.track('game_open', { is_first_open: true });
 | `build` | 1 to 64 characters, same characters as `app_version` |
 | `engine` | `godot`, `unity`, `unreal`, `other` |
 | `device` | `steam_deck` on a Steam Deck. Reports show it as Device `steam_deck`; `platform` stays the OS. An Electron app can read `process.env.SteamDeck === '1'` in its main process, or add ` SteamDeck` to its user agent. |
+| `store_app_id` | The Steam App ID of this build: 1 to 10 digits, as a string (a whole number such as `480` also works). See [Steam App ID](#steam-app-id). |
 
 These are the collector's own rules. An invalid object would make the collector
 refuse every event, so the SDK drops it, writes one `console.warn`, and sends
 plain web events. The SDK sends a copy: later changes to the object do nothing.
 
 Snippet: `data-app-platform` (required for the others to apply),
-`data-app-storefront`, `data-app-version`, `data-app-build`, `data-app-engine`, `data-app-device`.
+`data-app-storefront`, `data-app-version`, `data-app-build`, `data-app-engine`, `data-app-device`,
+`data-app-store-app-id`.
 
 ### Steam App ID
 
-In game mode, `storeAppId` sets `context.app.store_app_id` on every event: the
+`app.store_app_id` sends `context.app.store_app_id` on every event: the
 Steam App ID of the running build. Set the demo's own App ID in the demo build
 and the base game's App ID in the full game. Manalens then counts the demo
 players who later open the full game ("Played the demo, then bought", also for
@@ -539,14 +540,13 @@ players with no Steam link). The Godot, Unity, and Unreal SDKs read the App ID
 from the Steam API; a browser has none, so set it by hand.
 
 ```js
-new Analytics({ publishableKey, endpoint, app: { platform: 'web', storefront: 'steam' }, game: true, storeAppId: '4001' });
+new Analytics({ publishableKey, endpoint, app: { platform: 'web', storefront: 'steam', store_app_id: '4001' }, game: true });
 ```
 
 The value is 1 to 10 digits, as a string (a whole number such as `480` also
-works). Any other value is dropped with one `console.warn`, and the events are
-sent without it. Outside game mode it is ignored, with a warning. Do not put
-`store_app_id` in the `app` object: that object is then refused. Snippet:
-`data-store-app-id="4001"`.
+works). Any other value is dropped with one `console.warn`; the other `app`
+fields stay, and the events are sent without it (the collector has the same
+rule). Snippet: `data-app-store-app-id="4001"`.
 
 With `game: true` the SDK sends `game_open`, `session_start`, `session_end`,
 `error` and `game_crash` for you; see [Game mode](#game-mode). For the other
@@ -780,9 +780,8 @@ console logs. Add the `data-app-*` attributes for a browser game (see above).
 | `data-auto-pageviews="false"` | `autoPageviews: false` |
 | `data-store-clicks="false"` | `storeClicks: false` |
 | `data-debug="true"` | `logger: { enabled: true }` |
-| `data-app-platform`, `data-app-storefront`, `data-app-version`, `data-app-build`, `data-app-engine`, `data-app-device` | `app` |
+| `data-app-platform`, `data-app-storefront`, `data-app-version`, `data-app-build`, `data-app-engine`, `data-app-device`, `data-app-store-app-id` | `app` |
 | `data-game="true"` | `game: true` (needs `data-app-platform`) |
-| `data-store-app-id="4001"` | `storeAppId: '4001'` (game mode only) |
 | `data-persist-queue="true"` or `"false"` | `persistQueue` |
 
 Other options (`tracking`, `batchSize`, `ready`, `errorHandler` ...) need the

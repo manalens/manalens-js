@@ -9,7 +9,7 @@ import { PersistentQueue } from './queue';
 import { hostExcluded, pathExcluded, timezoneExcluded, type TrackingOptions } from './tracking';
 import { Logger } from './logger';
 import type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, Traits } from './types';
-import { resolveAppInfo, resolveStoreAppId, type AppInfo } from './app';
+import { resolveAppInfo, type AppInfo } from './app';
 import { clickedHref, STORE_CLICK_EVENT, storeLink } from './store-links';
 
 /** Sent as context.library_name / library_version, like Formo's Web SDK. Keep in sync with package.json. */
@@ -20,7 +20,7 @@ export type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, Traits 
 export type { TrackingOptions } from './tracking';
 export type { LoggerOptions, LogLevel } from './logger';
 export { logLevels } from './logger';
-export type { AppInfo } from './app';
+export type { AppInfo, AppOptions } from './app';
 export { appPlatforms, appStorefronts, appEngines } from './app';
 export type { TrackErrorOptions, ErrorSeverity } from './errors';
 export { errorSeverities, errorFingerprint } from './errors';
@@ -285,10 +285,7 @@ export class Analytics {
     // without context.app do not reach the game dashboards.
     if (options.game === true && !app) console.warn('Manalens: the game option needs a valid app option. Game mode is off.');
     this.game = options.game === true && !!app;
-    // The Steam App ID of the build (P-2905): game mode only. A browser has no Steam API, so the game sets it.
-    const storeAppId = resolveStoreAppId(options.storeAppId);
-    if (storeAppId && !this.game) console.warn('Manalens: the storeAppId option needs game mode (game: true and a valid app option). It is ignored.');
-    this.app = app && storeAppId && this.game ? { ...app, store_app_id: storeAppId } : app;
+    this.app = app;
     const persistQueue = options.persistQueue ?? this.game;
     if (options.persistQueue === true && !this.app) console.warn('Manalens: the persistQueue option needs a valid app option. Events wait in memory only.');
     this.options = {

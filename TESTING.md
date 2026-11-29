@@ -24,7 +24,7 @@ failed in-flight batches after `reset()`, `setConsent(false)` (also then `true`)
 opt-out persistence before consent, sanitized
 URLs/referrers, route changes, retry identity, disabled tracking (no storage
 access) and validation, the `app` option and `data-app-*` attributes (valid,
-invalid and dropped with a warning), `storeAppId` and `data-store-app-id` (P-2905: `context.app.store_app_id` in game mode; a bad value, or no game mode, dropped with a warning), publishable key prefix checks, pagehide keepalive flush, a keepalive send that rejects after `pagehide` (P-2909: not sent again from memory; sent again after `pageshow` and for a normal request), the keepalive size
+invalid and dropped with a warning), `app.store_app_id` and `data-app-store-app-id` (P-2905: `context.app.store_app_id`; a whole number becomes a string; a bad value is dropped with one warning, and the events and the other app fields are kept), publishable key prefix checks, pagehide keepalive flush, a keepalive send that rejects after `pagehide` (P-2909: not sent again from memory; sent again after `pageshow` and for a normal request), the keepalive size
 limit (30 events of about 4 KB on `pagehide`: each body and all keepalive
 bodies in flight together at most 60000 bytes, measured as the UTF-8 bytes of
 the exact body; the rest stay queued and stored and go with the next normal

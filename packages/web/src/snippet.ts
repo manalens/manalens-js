@@ -24,12 +24,10 @@ if (typeof document !== 'undefined') {
       storeClicks: script?.dataset.storeClicks !== 'false',
       // data-debug="true": console logs at every level.
       ...(script?.dataset.debug === 'true' ? { logger: { enabled: true } } : {}),
-      // data-app-platform, data-app-storefront, data-app-version, data-app-build, data-app-engine, data-app-device
+      // data-app-platform, data-app-storefront, data-app-version, data-app-build, data-app-engine, data-app-device, data-app-store-app-id
       app: appInfoFromDataset(script?.dataset ?? {}) as AnalyticsOptions['app'],
       // data-game="true": game mode (needs data-app-platform). data-persist-queue="true" or "false".
       game: script?.dataset.game === 'true',
-      // data-store-app-id="480": the Steam App ID of this build, in game mode (P-2905).
-      ...(script?.dataset.storeAppId ? { storeAppId: script.dataset.storeAppId } : {}),
       ...(script?.dataset.persistQueue === 'true' || script?.dataset.persistQueue === 'false' ? { persistQueue: script.dataset.persistQueue === 'true' } : {}),
       // data-hang-threshold-ms="0" turns hang detection off; a number of milliseconds changes the limit.
       ...(script?.dataset.hangThresholdMs !== undefined && script.dataset.hangThresholdMs !== '' && Number.isFinite(Number(script.dataset.hangThresholdMs)) ? { hangThresholdMs: Number(script.dataset.hangThresholdMs) } : {}),
