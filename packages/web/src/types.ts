@@ -179,6 +179,16 @@ export interface AnalyticsOptions {
    * the page is hidden or just after it becomes visible.
    */
   hangThresholdMs?: number;
+  /**
+   * Game mode: the Steam App ID of this build (P-2905), sent as
+   * `context.app.store_app_id` on every event. Set the demo's own App ID in
+   * the demo build and the base game's App ID in the full game, so the demo
+   * card can tell the two apart. 1 to 10 digits, as a string (a whole number
+   * also works). Any other value is dropped with a console warning. A browser
+   * has no Steam API, so the SDK cannot read it: set it by hand. Ignored, with
+   * a warning, outside game mode.
+   */
+  storeAppId?: string | number;
 }
 
 /** The request of link(): a Steam ticket from `GetAuthTicketForWebApi("manalens")`, as hex. */

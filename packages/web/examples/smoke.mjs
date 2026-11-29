@@ -942,6 +942,48 @@ test('413 on the pagehide keepalive send: no second send on that page; the next 
   } finally { sdk.destroy(); }
 });
 
+test('P-2909: a keepalive send that rejects after pagehide is not sent again; before pagehide and after pageshow it is', async t => {
+  const { window } = browser('https://example.com/');
+  const sent = []; const gates = [];
+  // Each request waits until the test settles it: true accepts, false rejects like a fetch cut by the unload.
+  t.mock.method(globalThis, 'fetch', (_url, init) => { sent.push({ body: JSON.parse(init.body), init }); return new Promise((resolve, reject) => gates.push(ok => ok ? resolve(response(202)) : reject(new TypeError('Failed to fetch')))); });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false });
+  const ids = index => sent[index].body.events.map(event => event.message_id);
+  try {
+    // 1. A keepalive send in flight (the hidden-page send), then pagehide, then the reject.
+    sdk.track('in_flight');
+    const first = sdk.flush(true); await tick();
+    window.dispatchEvent(new Event('pagehide')); await tick();
+    assert.equal(sent.length, 1, 'pagehide has nothing more to send');
+    gates[0](false); await first; await tick();
+    window.dispatchEvent(new Event('pagehide')); await sdk.flush(); await tick();
+    assert.equal(sent.length, 1, 'the rejected batch is not sent again');
+    // 2. The pagehide send itself rejects: not sent again either.
+    sdk.track('on_pagehide');
+    window.dispatchEvent(new Event('pagehide')); await tick();
+    assert.equal(sent.length, 2); assert.equal(sent[1].init.keepalive, true);
+    gates[1](false); await tick(); await sdk.flush(); await tick();
+    assert.equal(sent.length, 2);
+    // 3. Back from the back/forward cache (pageshow): a keepalive reject with no pagehide is a network error again.
+    window.dispatchEvent(new Event('pageshow'));
+    sdk.track('after_restore');
+    const third = sdk.flush(true); await tick();
+    gates[2](false); await third;
+    const retry = sdk.flush(); await tick();
+    assert.equal(sent.length, 4); assert.deepEqual(ids(3), ids(2), 'sent again with the same message_id');
+    gates[3](true); await retry;
+    // 4. A normal request that fails after pagehide still goes back to the queue (it is cut, not kept by the browser).
+    sdk.track('normal');
+    const normal = sdk.flush(); await tick();
+    window.dispatchEvent(new Event('pagehide')); await tick();
+    gates[4](false); await normal;
+    window.dispatchEvent(new Event('pageshow'));
+    const again = sdk.flush(); await tick();
+    assert.deepEqual(ids(5), ids(4)); gates[5](true); await again;
+    assert.deepEqual(sent.map(item => item.body.events.map(event => event.event)), [['in_flight'], ['on_pagehide'], ['after_restore'], ['after_restore'], ['normal'], ['normal']]);
+  } finally { sdk.destroy(); }
+});
+
 test('retry: network errors (offline) are not counted; the events wait until the network is back', async t => {
   browser('https://example.com/');
   let offline = 6; const sent = [];
@@ -1316,6 +1358,34 @@ test('app option: device steam_deck is sent; an unknown device drops the app obj
     assert.equal(eventsOf(other)[0].context.app, undefined);
     assert.ok(warnings.some(message => /app\.device/.test(message)));
   } finally { bad.destroy(); }
+});
+
+test('storeAppId (P-2905): game mode sends context.app.store_app_id; a bad value or no game mode drops it with a warning', async t => {
+  const warnings = []; t.mock.method(console, 'warn', message => warnings.push(message));
+  const run = async options => {
+    browser('https://game.example/');
+    const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+    const sdk = new Analytics({ publishableKey: 'mana_pk_game', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, persistQueue: false, app: { platform: 'web', storefront: 'steam' }, ...options });
+    try { sdk.track('probe'); await sdk.flush(); return eventsOf(sent).map(event => event.context.app); } finally { sdk.destroy(); }
+  };
+  const demo = await run({ game: true, storeAppId: '4001' });
+  assert.ok(demo.length >= 3, 'session_start, game_open and probe');
+  for (const app of demo) assert.deepEqual(app, { platform: 'web', storefront: 'steam', store_app_id: '4001' });
+  assert.equal((await run({ game: true, storeAppId: 480 })).at(-1).store_app_id, '480', 'a whole number is taken as a string');
+  assert.equal((await run({ game: true, storeAppId: '1234567890' })).at(-1).store_app_id, '1234567890');
+  assert.equal(warnings.length, 0);
+  for (const bad of ['12345678901', '480a', ' 480', '-1', 4.5, -1, true, {}]) {
+    warnings.length = 0;
+    assert.deepEqual((await run({ game: true, storeAppId: bad })).at(-1), { platform: 'web', storefront: 'steam' }, JSON.stringify(bad));
+    assert.ok(warnings.some(message => /storeAppId/.test(message)), JSON.stringify(bad));
+  }
+  warnings.length = 0;
+  assert.deepEqual(await run({ storeAppId: '4001' }), [{ platform: 'web', storefront: 'steam' }], 'website mode: not sent');
+  assert.ok(warnings.some(message => /storeAppId option needs game mode/.test(message)));
+  // In the app object it is refused like any unknown field, with a hint to the option.
+  warnings.length = 0;
+  assert.deepEqual(await run({ app: { platform: 'web', store_app_id: '4001' } }), [undefined]);
+  assert.ok(warnings.some(message => /storeAppId option/.test(message)));
 });
 
 // G-2525: the app-channel delivery spec of the game SDKs (manalens sdks/SPEC.md).
@@ -2540,6 +2610,17 @@ test('snippet: data-game and data-app-platform turn on game mode', async () => {
   await window.manalens.flush();
   assert.deepEqual(sent[0].events.map(event => event.event), ['session_start', 'game_open']);
   assert.equal(window.manalens.persist, undefined, 'data-persist-queue="false"');
+  window.manalens.destroy();
+});
+
+test('snippet: data-store-app-id sets context.app.store_app_id in game mode (P-2905)', async () => {
+  const { window, document } = browser('https://game.example/');
+  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', game: 'true', storeAppId: '4001', persistQueue: 'false', autoPageviews: 'false' } };
+  const sent = [];
+  const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
+  vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, TextEncoder, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
+  await window.manalens.flush();
+  assert.deepEqual(sent[0].events.map(event => event.context.app.store_app_id), ['4001', '4001']);
   window.manalens.destroy();
 });
 

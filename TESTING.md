@@ -24,7 +24,7 @@ failed in-flight batches after `reset()`, `setConsent(false)` (also then `true`)
 opt-out persistence before consent, sanitized
 URLs/referrers, route changes, retry identity, disabled tracking (no storage
 access) and validation, the `app` option and `data-app-*` attributes (valid,
-invalid and dropped with a warning), publishable key prefix checks, pagehide keepalive flush, the keepalive size
+invalid and dropped with a warning), `storeAppId` and `data-store-app-id` (P-2905: `context.app.store_app_id` in game mode; a bad value, or no game mode, dropped with a warning), publishable key prefix checks, pagehide keepalive flush, a keepalive send that rejects after `pagehide` (P-2909: not sent again from memory; sent again after `pageshow` and for a normal request), the keepalive size
 limit (30 events of about 4 KB on `pagehide`: each body and all keepalive
 bodies in flight together at most 60000 bytes, measured as the UTF-8 bytes of
 the exact body; the rest stay queued and stored and go with the next normal
@@ -41,6 +41,14 @@ Installed-app pages (`app://` and `file://` with the `app` option): app events w
 pnpm --filter @manalens/web typecheck
 pnpm --filter @manalens/web test:example
 ```
+
+`examples/keepalive-browser.mjs` is a real-browser check of P-2909 with
+Playwright (not installed here; it is not part of `pnpm test`). It runs a mock
+collector on :4789, starts a keepalive send, and leaves the page while the
+request waits. Run it after `pnpm build` with
+`PLAYWRIGHT_MODULE=<path to playwright/index.mjs> node examples/keepalive-browser.mjs chromium firefox webkit`.
+On 2026-11-29 in Chromium: 2 POSTs with the event before the fix, 1 after.
+Firefox and WebKit were not installed.
 
 The examples simulate browser APIs (including a `document.cookie` jar with
 domain scoping and public-suffix rejection) and use a local HTTP collector

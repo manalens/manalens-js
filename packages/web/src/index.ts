@@ -9,7 +9,7 @@ import { PersistentQueue } from './queue';
 import { hostExcluded, pathExcluded, timezoneExcluded, type TrackingOptions } from './tracking';
 import { Logger } from './logger';
 import type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, Traits } from './types';
-import { resolveAppInfo, type AppInfo } from './app';
+import { resolveAppInfo, resolveStoreAppId, type AppInfo } from './app';
 import { clickedHref, STORE_CLICK_EVENT, storeLink } from './store-links';
 
 /** Sent as context.library_name / library_version, like Formo's Web SDK. Keep in sync with package.json. */
@@ -205,7 +205,16 @@ export class Analytics {
   private readonly logger: Logger;
   /** A page view that waits for the framework to update the page; sent at once when the page hides. */
   private pendingPage?: { kind: 'popstate' | 'history'; timer: ReturnType<typeof setTimeout>; send: () => void };
-  private readonly onPageHide = () => { this.sendPendingPage(); this.endGameOnPageHide(); void this.flush(true); };
+  private readonly onPageHide = () => { this.pageHides++; this.unloading = true; this.sendPendingPage(); this.endGameOnPageHide(); void this.flush(true); };
+  /** A page that the browser shows again (also from the back/forward cache) is no longer going away. */
+  private readonly onPageShow = () => { this.unloading = false; };
+  /**
+   * P-2909: pagehide has fired and no pageshow came after it. `pageHides`
+   * counts the pagehide events, so a send can tell that one came while its
+   * request was in flight.
+   */
+  private unloading = false;
+  private pageHides = 0;
   private readonly onVisibilityChange = () => {
     this.saveTab();
     if (document.visibilityState === 'hidden') { this.sendPendingPage(); void this.flush(true); }
@@ -264,18 +273,22 @@ export class Analytics {
   constructor(options: AnalyticsOptions) {
     if (!options.endpoint) throw new Error('publishableKey and endpoint are required');
     const publishableKey = resolvePublishableKey(options);
-    this.app = resolveAppInfo(options.app);
+    const app = resolveAppInfo(options.app);
     this.logger = new Logger(options.logger);
     // An installed-app page: the collector refuses its page URL, so the SDK sends
     // app events there (the app option is needed for them).
     const httpPage = isHttpPage();
-    this.appChannel = !httpPage && !!this.app;
+    this.appChannel = !httpPage && !!app;
     if (this.appChannel) turnCookiesOffOnAppPage();
-    if (!httpPage && !this.app && typeof window !== 'undefined') console.warn(`Manalens: this page is not http or https (${location.protocol}). For an installed app (Electron app://, file://, Tauri, Capacitor), set a valid app option: the SDK then sends app events. Without it, the collector refuses the web events of this page.`);
+    if (!httpPage && !app && typeof window !== 'undefined') console.warn(`Manalens: this page is not http or https (${location.protocol}). For an installed app (Electron app://, file://, Tauri, Capacitor), set a valid app option: the SDK then sends app events. Without it, the collector refuses the web events of this page.`);
     // Game mode and the persistent queue need the app context: game events
     // without context.app do not reach the game dashboards.
-    if (options.game === true && !this.app) console.warn('Manalens: the game option needs a valid app option. Game mode is off.');
-    this.game = options.game === true && !!this.app;
+    if (options.game === true && !app) console.warn('Manalens: the game option needs a valid app option. Game mode is off.');
+    this.game = options.game === true && !!app;
+    // The Steam App ID of the build (P-2905): game mode only. A browser has no Steam API, so the game sets it.
+    const storeAppId = resolveStoreAppId(options.storeAppId);
+    if (storeAppId && !this.game) console.warn('Manalens: the storeAppId option needs game mode (game: true and a valid app option). It is ignored.');
+    this.app = app && storeAppId && this.game ? { ...app, store_app_id: storeAppId } : app;
     const persistQueue = options.persistQueue ?? this.game;
     if (options.persistQueue === true && !this.app) console.warn('Manalens: the persistQueue option needs a valid app option. Events wait in memory only.');
     this.options = {
@@ -328,6 +341,7 @@ export class Analytics {
     if (!this.appChannel && !this.pageExcluded()) this.captureContext();
     this.timer = setInterval(() => { this.keepGameSessionAlive(); void this.flushDue(); }, this.options.flushIntervalMs);
     window.addEventListener('pagehide', this.onPageHide);
+    window.addEventListener('pageshow', this.onPageShow);
     document.addEventListener?.('visibilitychange', this.onVisibilityChange);
     // Capture phase: a click handler of the site that stops the event does not hide the click.
     if (this.options.storeClicks) {
@@ -1209,6 +1223,7 @@ export class Analytics {
   private async send(batch: AnalyticsEvent[], body: string, keepalive: boolean): Promise<{ again: AnalyticsEvent[]; split: boolean } | undefined> {
     const generation = this.identityGeneration;
     const optOutGeneration = this.optOutGeneration;
+    const pageHides = this.pageHides;
     let retry: AnalyticsEvent[];
     let split = false;
     try {
@@ -1256,6 +1271,19 @@ export class Analytics {
         this.backOff(response.headers?.get?.('retry-after'));
       }
     } catch {
+      if (keepalive && (this.unloading || this.pageHides !== pageHides)) {
+        // P-2909: a keepalive request that rejects after pagehide. The page is
+        // going away, so the fetch promise rejects ("Failed to fetch") although
+        // the browser keeps the request and the collector most often has it.
+        // Sent again from memory (by the hidden-page send or after a restore
+        // from the back/forward cache), it is a second request with the same
+        // message_ids. So the batch does not go back to the queue. With
+        // persistQueue, the stored copy stays, and the next load sends it if
+        // the collector never accepted it.
+        for (const event of batch) this.attempts.delete(event.message_id);
+        this.logger.log('debug', `A keepalive send of ${batch.length} event(s) failed after pagehide: not sent again from memory`);
+        return undefined;
+      }
       // Network error (offline, DNS, CORS): not counted, the events wait.
       retry = batch;
       this.logger.log('warn', `Network error: ${batch.length} event(s) wait in memory`);
@@ -1340,6 +1368,7 @@ export class Analytics {
     if (typeof window !== 'undefined') {
       window.removeEventListener(HISTORY_EVENT, this.onHistoryChange);
       window.removeEventListener('pagehide', this.onPageHide);
+      window.removeEventListener('pageshow', this.onPageShow);
       document.removeEventListener?.('visibilitychange', this.onVisibilityChange);
       document.removeEventListener?.('click', this.onClick, true);
       document.removeEventListener?.('auxclick', this.onAuxClick, true);
