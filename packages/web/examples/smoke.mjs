@@ -1360,32 +1360,28 @@ test('app option: device steam_deck is sent; an unknown device drops the app obj
   } finally { bad.destroy(); }
 });
 
-test('storeAppId (P-2905): game mode sends context.app.store_app_id; a bad value or no game mode drops it with a warning', async t => {
+test('app.store_app_id (P-2905): sent as context.app.store_app_id; a bad value is dropped with one warning, the rest is kept', async t => {
   const warnings = []; t.mock.method(console, 'warn', message => warnings.push(message));
-  const run = async options => {
+  const run = async (storeAppId, options = {}) => {
     browser('https://game.example/');
     const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
-    const sdk = new Analytics({ publishableKey: 'mana_pk_game', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, persistQueue: false, app: { platform: 'web', storefront: 'steam' }, ...options });
+    const sdk = new Analytics({ publishableKey: 'mana_pk_game', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, persistQueue: false, app: { platform: 'web', storefront: 'steam', store_app_id: storeAppId }, ...options });
     try { sdk.track('probe'); await sdk.flush(); return eventsOf(sent).map(event => event.context.app); } finally { sdk.destroy(); }
   };
-  const demo = await run({ game: true, storeAppId: '4001' });
+  const demo = await run('4001', { game: true });
   assert.ok(demo.length >= 3, 'session_start, game_open and probe');
   for (const app of demo) assert.deepEqual(app, { platform: 'web', storefront: 'steam', store_app_id: '4001' });
-  assert.equal((await run({ game: true, storeAppId: 480 })).at(-1).store_app_id, '480', 'a whole number is taken as a string');
-  assert.equal((await run({ game: true, storeAppId: '1234567890' })).at(-1).store_app_id, '1234567890');
+  assert.equal((await run(480, { game: true })).at(-1).store_app_id, '480', 'a whole number is taken as a string');
+  assert.equal((await run('1234567890')).at(-1).store_app_id, '1234567890', 'website mode too: a normal app field');
+  assert.deepEqual((await run(undefined)).at(-1), { platform: 'web', storefront: 'steam' });
   assert.equal(warnings.length, 0);
-  for (const bad of ['12345678901', '480a', ' 480', '-1', 4.5, -1, true, {}]) {
+  for (const bad of ['12345678901', '480a', ' 480', '-1', '４８０', 4.5, -1, true, {}]) {
     warnings.length = 0;
-    assert.deepEqual((await run({ game: true, storeAppId: bad })).at(-1), { platform: 'web', storefront: 'steam' }, JSON.stringify(bad));
-    assert.ok(warnings.some(message => /storeAppId/.test(message)), JSON.stringify(bad));
+    const apps = await run(bad, { game: true });
+    assert.ok(apps.length >= 3, `events are kept: ${JSON.stringify(bad)}`);
+    for (const app of apps) assert.deepEqual(app, { platform: 'web', storefront: 'steam' }, JSON.stringify(bad));
+    assert.equal(warnings.filter(message => /app\.store_app_id/.test(message)).length, 1, `one warning: ${JSON.stringify(bad)}`);
   }
-  warnings.length = 0;
-  assert.deepEqual(await run({ storeAppId: '4001' }), [{ platform: 'web', storefront: 'steam' }], 'website mode: not sent');
-  assert.ok(warnings.some(message => /storeAppId option needs game mode/.test(message)));
-  // In the app object it is refused like any unknown field, with a hint to the option.
-  warnings.length = 0;
-  assert.deepEqual(await run({ app: { platform: 'web', store_app_id: '4001' } }), [undefined]);
-  assert.ok(warnings.some(message => /storeAppId option/.test(message)));
 });
 
 // G-2525: the app-channel delivery spec of the game SDKs (manalens sdks/SPEC.md).
@@ -2613,9 +2609,9 @@ test('snippet: data-game and data-app-platform turn on game mode', async () => {
   window.manalens.destroy();
 });
 
-test('snippet: data-store-app-id sets context.app.store_app_id in game mode (P-2905)', async () => {
+test('snippet: data-app-store-app-id sets context.app.store_app_id (P-2905)', async () => {
   const { window, document } = browser('https://game.example/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', game: 'true', storeAppId: '4001', persistQueue: 'false', autoPageviews: 'false' } };
+  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', appStoreAppId: '4001', game: 'true', persistQueue: 'false', autoPageviews: 'false' } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, TextEncoder, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });

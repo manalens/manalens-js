@@ -28,18 +28,24 @@ export interface AppInfo {
   engine?: (typeof appEngines)[number];
   /** `steam_deck` on a Steam Deck (Steam sets the environment variable `SteamDeck=1`; an Electron main process can read it). */
   device?: (typeof appDevices)[number];
-  /** Set only from the `storeAppId` option in game mode (P-2905), never in the `app` object. */
+  /**
+   * The Steam App ID of this build (P-2905), for example `"480"`: 1 to 10 ASCII
+   * digits. Set the demo's own App ID in the demo build and the base game's
+   * App ID in the full game, so the demo card can tell the two apart.
+   */
   store_app_id?: string;
 }
 
+/** The `app` option: an AppInfo whose `store_app_id` can also be a whole number (480 is sent as "480"). */
+export type AppOptions = Omit<AppInfo, 'store_app_id'> & { store_app_id?: string | number };
+
 const label = /^[A-Za-z0-9._+\- ]+$/;
-const keys = new Set(['platform', 'storefront', 'app_version', 'build', 'engine', 'device']);
+const keys = new Set(['platform', 'storefront', 'app_version', 'build', 'engine', 'device', 'store_app_id']);
 
 /** Why an app object is not valid, or null when it is. */
 export function appInfoProblem(app: unknown): string | null {
   if (!app || typeof app !== 'object' || Array.isArray(app)) return 'app must be an object';
   const value = app as Record<string, unknown>;
-  if ('store_app_id' in value) return 'app.store_app_id is set with the storeAppId option, in game mode';
   for (const key of Object.keys(value)) if (!keys.has(key)) return `app.${key} is not a known field`;
   if (!(appPlatforms as readonly unknown[]).includes(value.platform)) return `app.platform must be one of ${appPlatforms.join(', ')}`;
   if (value.storefront !== undefined && !(appStorefronts as readonly unknown[]).includes(value.storefront)) return `app.storefront must be one of ${appStorefronts.join(', ')}`;
@@ -53,7 +59,11 @@ export function appInfoProblem(app: unknown): string | null {
   return null;
 }
 
-/** A clean copy of a valid app object, or undefined (with a warning) for an invalid one. */
+/**
+ * A clean copy of a valid app object, or undefined (with a warning) for an
+ * invalid one. A bad `store_app_id` alone does not make the object invalid:
+ * it is dropped with a warning and the rest is kept, as the collector does.
+ */
 export function resolveAppInfo(app: unknown, warn: (message: string) => void = message => console.warn(message)): AppInfo | undefined {
   if (app === undefined || app === null) return undefined;
   const problem = appInfoProblem(app);
@@ -66,24 +76,20 @@ export function resolveAppInfo(app: unknown, warn: (message: string) => void = m
     ...(value.build ? { build: value.build } : {}),
     ...(value.engine ? { engine: value.engine } : {}),
     ...(value.device ? { device: value.device } : {}),
+    ...storeAppId((app as Record<string, unknown>).store_app_id, warn),
   };
 }
 
-/**
- * The Steam App ID of the running build (P-2905), for `context.app.store_app_id`:
- * 1 to 10 digits, as a string. A whole number such as 480 is taken as "480".
- * Any other value is dropped with a warning. The collector drops a bad value
- * too, and keeps the event.
- */
-export function resolveStoreAppId(value: unknown, warn: (message: string) => void = message => console.warn(message)): string | undefined {
-  if (value === undefined || value === null || value === '') return undefined;
+/** app.store_app_id as 1 to 10 ASCII digits; a whole number such as 480 becomes "480". Any other value is dropped with a warning. */
+function storeAppId(value: unknown, warn: (message: string) => void): { store_app_id?: string } {
+  if (value === undefined || value === null || value === '') return {};
   const text = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
-  if (typeof text === 'string' && /^[0-9]{1,10}$/.test(text)) return text;
-  warn('Manalens: the storeAppId option is ignored (it must be the Steam App ID: 1 to 10 digits).');
-  return undefined;
+  if (typeof text === 'string' && /^[0-9]{1,10}$/.test(text)) return { store_app_id: text };
+  warn('Manalens: app.store_app_id is ignored (it must be the Steam App ID: 1 to 10 digits). Events are sent without it.');
+  return {};
 }
 
-/** The app object from snippet data attributes (`data-app-platform` and friends), or undefined without a platform. */
+/** The app object from snippet data attributes (`data-app-platform` and friends, `data-app-store-app-id`), or undefined without a platform. */
 export function appInfoFromDataset(dataset: Record<string, string | undefined>): unknown {
   if (!dataset.appPlatform) return undefined;
   return {
@@ -93,5 +99,6 @@ export function appInfoFromDataset(dataset: Record<string, string | undefined>):
     ...(dataset.appBuild ? { build: dataset.appBuild } : {}),
     ...(dataset.appEngine ? { engine: dataset.appEngine } : {}),
     ...(dataset.appDevice ? { device: dataset.appDevice } : {}),
+    ...(dataset.appStoreAppId ? { store_app_id: dataset.appStoreAppId } : {}),
   };
 }
