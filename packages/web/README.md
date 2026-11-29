@@ -116,6 +116,7 @@ analytics.track('signup_completed', { plan: 'starter' });
 | `apiEndpoint` | from `endpoint` | API base URL of `link()`. Default: the `endpoint` with an `events.` host changed to `api.` (`https://events.manalens.dev` gives `https://api.manalens.dev`). Other endpoints are used as they are. Snippet: `data-api-endpoint` |
 | `crossSubdomainCookies` | `true` | Apex-domain identity cookies; `false` for host-only |
 | `autoPageviews` | `true` | Initial pageview, SPA navigation (`history.pushState` / `replaceState`), back and forward (`popstate`) and `manalens:navigate`; see [Pageviews](#pageviews). Snippet: `data-auto-pageviews="false"` |
+| `storeClicks` | `true` | Send `store_click` when a visitor clicks a link to a Steam store page; see [Store clicks](#store-clicks). `false` sends none. Snippet: `data-store-clicks="false"` |
 | `batchSize` | `30` | Events per request (the collector takes at most 50) |
 | `flushIntervalMs` | `15000` | Flush timer; the page hiding or closing sends at once |
 | `retryCount` | `3` | Retries after a server error (408, 429, 5xx), 0 to 10. Network errors (offline) and 413 responses are not counted. Other 4xx responses are not retried. |
@@ -327,6 +328,46 @@ events are app events: `channel: 'app'`, no `page` type, a `context` without
 The API prefix is `/v0`. SDK builds before this change posted to `/v1/events`,
 which the Manalens API no longer serves; use a build that posts to
 `/v0/events` with an API that has the `/v0` routes.
+
+## Store clicks
+
+The SDK sends a `track` event `store_click` when a visitor clicks a link to
+your game's Steam store page. Manalens counts these clicks per campaign: how
+many visitors of each channel went on to Steam. No code is needed. Set
+`storeClicks: false` (snippet: `data-store-clicks="false"`) to turn it off.
+
+Links that count:
+
+- `https://store.steampowered.com/app/<id>/...` (also the age check page `/agecheck/app/<id>`)
+- `https://s.team/a/<id>`
+- `steam://store/<id>`
+
+| Property | Value |
+| --- | --- |
+| `store` | `steam` |
+| `app_id` | The Steam App ID of the link, as a string, for example `"1234560"` |
+| `url` | The link without its fragment and without query parameters other than `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, and `utm_content`. A UTM value over 100 characters, or one that looks like an email, a SteamID, or a token, is left out. At most 512 characters. |
+
+The event has the normal context: the page, the referrer, and the campaign of
+the visit (UTM parameters and click IDs). A left click, a click with a
+modifier key (a new tab), a middle click, and Enter on a focused link count.
+A right click does not, and "Open in new tab" from the context menu cannot be
+seen. A second click on the same link within 1 second is not sent again.
+
+**Delivery before the page leaves.** The SDK sends the queue at once, in a
+`keepalive` request, from the click handler. A `keepalive` fetch completes
+after the page is gone (as for the `pagehide` send). The SDK does not use
+`sendBeacon`, because a beacon cannot send the `x-publishable-key` header. In
+a browser without `keepalive` fetch (Firefox before 133), the request can stop
+when the page leaves.
+
+**Not counted.** A click inside the Steam wishlist widget (an iframe from
+Steam) never reaches your page. Links to steamcommunity.com are not store
+pages. The consent mode, tracking rules, and `optOut()` apply as for any other
+event.
+
+Only Steam today. Other stores (itch.io, Epic) will use the same event with
+another `store` value.
 
 ## Identify logged-in users
 
@@ -716,6 +757,7 @@ console logs. Add the `data-app-*` attributes for a browser game (see above).
 | `data-cross-subdomain="false"` | `crossSubdomainCookies: false` |
 | `data-require-consent="true"` | `requireConsent: true` |
 | `data-auto-pageviews="false"` | `autoPageviews: false` |
+| `data-store-clicks="false"` | `storeClicks: false` |
 | `data-debug="true"` | `logger: { enabled: true }` |
 | `data-app-platform`, `data-app-storefront`, `data-app-version`, `data-app-build`, `data-app-engine`, `data-app-device` | `app` |
 | `data-game="true"` | `game: true` (needs `data-app-platform`) |

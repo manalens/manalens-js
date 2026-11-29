@@ -10,6 +10,7 @@ import { hostExcluded, pathExcluded, timezoneExcluded, type TrackingOptions } fr
 import { Logger } from './logger';
 import type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, Traits } from './types';
 import { resolveAppInfo, type AppInfo } from './app';
+import { clickedHref, STORE_CLICK_EVENT, storeLink } from './store-links';
 
 /** Sent as context.library_name / library_version, like Formo's Web SDK. Keep in sync with package.json. */
 export const LIBRARY_NAME = 'Manalens Web SDK';
@@ -23,6 +24,8 @@ export type { AppInfo } from './app';
 export { appPlatforms, appStorefronts, appEngines } from './app';
 export type { TrackErrorOptions, ErrorSeverity } from './errors';
 export { errorSeverities, errorFingerprint } from './errors';
+export type { Store, StoreLink } from './store-links';
+export { STORE_CLICK_EVENT, storeLink } from './store-links';
 
 /** The publishable key prefix; secret keys (`mana_sk_`) and API keys (`mana_api_`) never go in browser code. */
 const PUBLISHABLE_KEY_PREFIX = 'mana_pk_';
@@ -57,7 +60,7 @@ function resolvePublishableKey(options: Pick<AnalyticsOptions, 'publishableKey'>
   return key;
 }
 
-type ResolvedOptions = Omit<AnalyticsOptions, 'tracking' | 'game' | 'persistQueue' | 'hangThresholdMs'> & { publishableKey: string; tracking?: TrackingOptions } & Required<Pick<AnalyticsOptions, 'autoPageviews' | 'batchSize' | 'flushIntervalMs' | 'disabled' | 'crossSubdomainCookies' | 'retryCount' | 'maxQueueSize'>>;
+type ResolvedOptions = Omit<AnalyticsOptions, 'tracking' | 'game' | 'persistQueue' | 'hangThresholdMs'> & { publishableKey: string; tracking?: TrackingOptions } & Required<Pick<AnalyticsOptions, 'autoPageviews' | 'storeClicks' | 'batchSize' | 'flushIntervalMs' | 'disabled' | 'crossSubdomainCookies' | 'retryCount' | 'maxQueueSize'>>;
 
 /** Queue limits, as in getformo/sdk's EventQueue. */
 const MAX_QUEUE_BYTES = 500 * 1024;
@@ -82,6 +85,8 @@ const POPSTATE_MAX_WAIT_MS = 1000;
  * the headers and for keepalive requests of other scripts.
  */
 const KEEPALIVE_MAX_BYTES = 60_000;
+/** A second click on the same store link within this time is the same click. */
+const STORE_CLICK_REPEAT_MS = 1000;
 /** The default timeout of shutdown(), as the game SDKs on quit: session_end, then send for at most 2 s. */
 const SHUTDOWN_TIMEOUT_MS = 2000;
 
@@ -205,6 +210,12 @@ export class Analytics {
     this.saveTab();
     if (document.visibilityState === 'hidden') { this.sendPendingPage(); void this.flush(true); }
   };
+  /** The last store click (its URL and time): a second click on the same link within STORE_CLICK_REPEAT_MS is not sent. */
+  private lastStoreClick?: { url: string; at: number };
+  /** `click` covers a left click, a click with a modifier key, and Enter on a focused link. */
+  private readonly onClick = (event: Event) => { if ((event as MouseEvent).button === 0 || (event as MouseEvent).button === undefined) this.captureStoreClick(event); };
+  /** `auxclick` with the middle button: open in a new tab. */
+  private readonly onAuxClick = (event: Event) => { if ((event as MouseEvent).button === 1) this.captureStoreClick(event); };
   /** `manalens:navigate`: the app says the new page is ready, so send at once. */
   private readonly onNavigation = () => { this.page(); };
   /**
@@ -279,6 +290,7 @@ export class Analytics {
       tracking: typeof options.tracking === 'object' && options.tracking !== null ? options.tracking : undefined,
       publishableKey,
       crossSubdomainCookies: options.crossSubdomainCookies !== false,
+      storeClicks: options.storeClicks !== false,
       // Default 30; the collector refuses a batch of more than 50 events.
       batchSize: clamp(options.batchSize, 1, 50, 30),
       retryCount: clamp(options.retryCount, 0, 10, 3),
@@ -317,6 +329,11 @@ export class Analytics {
     this.timer = setInterval(() => { this.keepGameSessionAlive(); void this.flushDue(); }, this.options.flushIntervalMs);
     window.addEventListener('pagehide', this.onPageHide);
     document.addEventListener?.('visibilitychange', this.onVisibilityChange);
+    // Capture phase: a click handler of the site that stops the event does not hide the click.
+    if (this.options.storeClicks) {
+      document.addEventListener?.('click', this.onClick, true);
+      document.addEventListener?.('auxclick', this.onAuxClick, true);
+    }
     // Stored events of an earlier load go first, then this load's events.
     this.restorePersisted();
     if (this.game) {
@@ -634,6 +651,27 @@ export class Analytics {
     this.handoff = undefined;
     if (handoff.source === this.getAnonymousId()) return;
     this.enqueue('track', HANDOFF_EVENT, { source_anonymous_id: handoff.source, handoff_at: handoff.at });
+  }
+
+  /**
+   * A click on a store page link (P-2903): `store_click` with `store`,
+   * `app_id` and `url`, then a keepalive send at once. The click often leaves
+   * the page; a keepalive fetch completes after the page is gone, and unlike
+   * sendBeacon it can send the x-publishable-key header. Never throws.
+   */
+  private captureStoreClick(event: Event): void {
+    try {
+      if (!this.active() || this.closing) return;
+      const href = clickedHref(event);
+      const link = href ? storeLink(href, typeof location === 'undefined' ? undefined : location.href) : null;
+      if (!link) return;
+      const now = Date.now();
+      // A double click is one click.
+      if (this.lastStoreClick?.url === link.url && now - this.lastStoreClick.at < STORE_CLICK_REPEAT_MS) return;
+      this.lastStoreClick = { url: link.url, at: now };
+      if (!this.enqueue('track', STORE_CLICK_EVENT, { store: link.store, app_id: link.app_id, url: link.url })) return;
+      void this.flush(true);
+    } catch { /* Never break a click on the site. */ }
   }
 
   /** Send the traits held before consent or on an excluded page. */
@@ -1301,6 +1339,8 @@ export class Analytics {
       window.removeEventListener(HISTORY_EVENT, this.onHistoryChange);
       window.removeEventListener('pagehide', this.onPageHide);
       document.removeEventListener?.('visibilitychange', this.onVisibilityChange);
+      document.removeEventListener?.('click', this.onClick, true);
+      document.removeEventListener?.('auxclick', this.onAuxClick, true);
       window.removeEventListener('popstate', this.onPopState);
       window.removeEventListener('manalens:navigate', this.onNavigation);
       window.removeEventListener('error', this.onWindowError);

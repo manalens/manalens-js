@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
-import { Analytics, errorFingerprint } from '../dist/index.js';
+import { Analytics, errorFingerprint, storeLink } from '../dist/index.js';
 
 /** Minimal document.cookie emulation: host-only and domain cookies, expiry, public-suffix rejection. */
 function cookieJar({ blocked = false, publicSuffixes = ['com', 'test', 'co.uk'] } = {}) {
@@ -3057,4 +3057,120 @@ test('http and https pages are unchanged after an app page: channel web, context
       assert.equal(warn.mock.callCount(), 0);
     } finally { sdk.destroy(); warn.mock.restore(); fetchMock.mock.restore(); }
   }
+});
+
+// Store clicks (P-2903): store_click for links to a Steam store page.
+
+/** A document that dispatches events, and a click whose path is the given nodes (target first). */
+function clickable(document) {
+  const target = new EventTarget();
+  document.addEventListener = target.addEventListener.bind(target);
+  document.removeEventListener = target.removeEventListener.bind(target);
+  return (type, nodes, button = 0) => {
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, 'button', { value: button });
+    Object.defineProperty(event, 'composedPath', { value: () => nodes });
+    target.dispatchEvent(event);
+  };
+}
+const anchor = href => ({ tagName: 'A', href });
+
+test('storeLink: Steam store, age check, s.team and steam:// links; only UTM parameters stay; other links are not store links', () => {
+  assert.deepEqual(storeLink('https://store.steampowered.com/app/1234560/A_Short_Sail/?utm_source=newsletter&utm_campaign=launch&curator_clanid=9&snr=1_5#reviews'),
+    { store: 'steam', app_id: '1234560', url: 'https://store.steampowered.com/app/1234560/A_Short_Sail/?utm_source=newsletter&utm_campaign=launch' });
+  assert.deepEqual(storeLink('http://STORE.steampowered.com/app/42'), { store: 'steam', app_id: '42', url: 'https://store.steampowered.com/app/42/' });
+  assert.equal(storeLink('https://store.steampowered.com/agecheck/app/42/Game/').app_id, '42');
+  assert.deepEqual(storeLink('https://s.team/a/1234560?utm_medium=social'), { store: 'steam', app_id: '1234560', url: 'https://s.team/a/1234560?utm_medium=social' });
+  assert.deepEqual(storeLink('steam://store/1234560'), { store: 'steam', app_id: '1234560', url: 'steam://store/1234560' });
+  // Later path segments and odd slugs are left out.
+  assert.equal(storeLink('https://store.steampowered.com/app/42/Game/extra/secret@example.com').url, 'https://store.steampowered.com/app/42/Game/');
+  assert.equal(storeLink('https://store.steampowered.com/app/42/%E2%9C%93/').url, 'https://store.steampowered.com/app/42/');
+  // A relative href resolves against the page.
+  assert.equal(storeLink('/app/7/', 'https://store.steampowered.com/').app_id, '7');
+  for (const href of ['https://store.steampowered.com/sub/42', 'https://store.steampowered.com/app/abc', 'https://store.steampowered.com/app/12345678901',
+    'https://store.steampowered.com.evil.example/app/42', 'https://evil.example/store.steampowered.com/app/42', 'https://steamcommunity.com/app/42',
+    'https://s.team/p/abc', 'steam://run/42', 'javascript:alert(1)', 'not a url', 'https://itch.io/games']) assert.equal(storeLink(href), null, href);
+});
+
+test('storeLink: the url stays short and free of personal values (collector limit 1024 per property)', () => {
+  const long = 'x'.repeat(5000);
+  const link = storeLink(`https://store.steampowered.com/app/42/${long}/?utm_source=${long}&utm_medium=a%40example.com&utm_content=ok&email=a@example.com&token=abc`);
+  assert.equal(link.url, 'https://store.steampowered.com/app/42/?utm_content=ok');
+  assert.ok(link.url.length <= 512);
+  // An email, a SteamID or a token in a UTM value is left out.
+  assert.equal(storeLink('https://s.team/a/1?utm_term=76561198000000000&utm_campaign=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop').url, 'https://s.team/a/1');
+});
+
+test('store_click: a click on a Steam link sends store, app_id and url at once with keepalive, with the campaign of the visit', async t => {
+  const { document } = browser('https://example.com/?utm_source=reddit&utm_campaign=demo');
+  const click = clickable(document);
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => { sent.push({ body: JSON.parse(init.body), init }); return { ok: true, status: 202 }; });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+  try {
+    // A span inside the link: the nearest link on the path counts.
+    click('click', [{ tagName: 'SPAN' }, anchor('https://store.steampowered.com/app/1234560/A_Short_Sail/?utm_source=site#x'), { tagName: 'BODY' }]);
+    // The send started in the click handler, before the page can leave.
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].init.keepalive, true);
+    const events = sent[0].body.events;
+    assert.deepEqual(events.map(event => event.event ?? event.type), ['page', 'store_click']);
+    const storeClick = events[1];
+    assert.equal(storeClick.type, 'track');
+    assert.deepEqual(storeClick.properties, { store: 'steam', app_id: '1234560', url: 'https://store.steampowered.com/app/1234560/A_Short_Sail/?utm_source=site' });
+    assert.equal(storeClick.context.utm_source, 'reddit');
+    assert.equal(storeClick.context.utm_campaign, 'demo');
+    assert.equal(storeClick.context.page.path, '/');
+    assert.equal(storeClick.session_id, events[0].session_id);
+    assert.ok(Object.values(storeClick.properties).every(value => String(value).length <= 1024));
+  } finally { sdk.destroy(); }
+});
+
+test('store_click: middle click counts, a right click or another link does not, and a double click is one click', async t => {
+  const { document } = browser('https://example.com/');
+  const click = clickable(document);
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 202 }; });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', autoPageviews: false, flushIntervalMs: 60000 });
+  try {
+    click('auxclick', [anchor('https://s.team/a/42')], 1);
+    click('auxclick', [anchor('https://s.team/a/42')], 2);
+    click('click', [anchor('https://example.com/press')]);
+    click('click', [{ tagName: 'BUTTON' }]);
+    click('click', [anchor('https://store.steampowered.com/app/7/')]);
+    click('click', [anchor('https://store.steampowered.com/app/7/')]);
+    // A second button press that also fires click (older browsers) is not counted.
+    click('click', [anchor('https://store.steampowered.com/app/8/')], 1);
+    const clicks = sent.flatMap(body => body.events).filter(event => event.event === 'store_click');
+    assert.deepEqual(clicks.map(event => event.properties.app_id), ['42', '7']);
+  } finally { sdk.destroy(); }
+});
+
+test('store_click: storeClicks: false, an excluded path, optOut() and destroy() send none', async t => {
+  const { document } = browser('https://example.com/admin');
+  const click = clickable(document);
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 202 }; });
+  const link = [anchor('https://store.steampowered.com/app/7/')];
+  const off = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', autoPageviews: false, storeClicks: false, flushIntervalMs: 60000 });
+  click('click', link); await off.flush(); off.destroy();
+  const excluded = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', autoPageviews: false, tracking: { excludePaths: ['/admin'] }, flushIntervalMs: 60000 });
+  click('click', link); await excluded.flush(); excluded.destroy();
+  globalThis.location = new URL('https://example.com/');
+  const optedOut = new Analytics({ publishableKey: 'mana_pk_other', endpoint: 'https://collector.example', autoPageviews: false, flushIntervalMs: 60000 });
+  optedOut.optOut(); click('click', link); await optedOut.flush(); optedOut.optIn();
+  optedOut.destroy(); click('click', link);
+  assert.equal(sent.flatMap(body => body.events).filter(event => event.event === 'store_click').length, 0);
+});
+
+test('store_click: an error in the click path never reaches the site', async t => {
+  const { document } = browser('https://example.com/');
+  const click = clickable(document);
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', autoPageviews: false, flushIntervalMs: 60000 });
+  try {
+    const broken = { get tagName() { throw new Error('boom'); } };
+    assert.doesNotThrow(() => click('click', [broken]));
+    assert.doesNotThrow(() => click('click', [anchor('https://s.team/a/1')]));
+  } finally { sdk.destroy(); }
 });
