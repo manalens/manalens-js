@@ -1,4 +1,4 @@
-import { pageContext, utcOffset } from './attribution';
+import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
 import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, readSessionId, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
 import { isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
@@ -729,7 +729,7 @@ export class Analytics {
   private eventContext(): AnalyticsEvent['context'] {
     if (!this.appChannel) return this.captureContext();
     const locale = typeof navigator !== 'undefined' ? navigator.language?.slice(0, 32) : undefined;
-    return { ...(locale ? { locale } : {}), ...utcOffset() };
+    return { ...(locale ? { locale } : {}), ...utcOffset(), ...deviceDetails() };
   }
 
   /**

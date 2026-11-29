@@ -89,6 +89,13 @@ scheme. `anonymous-id` and `session-id` go to `localStorage` (else memory),
 and `user-id` to `sessionStorage`. See
 [Installed-app pages](#installed-app-pages-electron-tauri-capacitor).
 
+Every event also carries coarse device details: `context.screen` (`width`,
+`height`, `density`, `viewport_width`, `viewport_height`) and
+`context.timezone` (the IANA name, for example `Europe/Berlin`). The SDK reads
+no other browser or hardware values (no GPU, memory, or fonts), because they
+would only help fingerprinting. Manalens shows the screen as the Resolution
+filter and breakdown.
+
 By default identity is always on, like Formo. There is no remote
 `attribution_enabled` check. To stop collection, pass `disabled: true` (the SDK
 then reads and writes no browser storage) or call `optOut()`. Sites that need
