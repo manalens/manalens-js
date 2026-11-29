@@ -1,5 +1,15 @@
 # @manalens/web
 
+## 0.12.0
+
+### Minor Changes
+
+- c157555: New `storeAppId` option (snippet: `data-store-app-id`, P-2905): in game mode, every event carries the Steam App ID of the build as `context.app.store_app_id`. Set the demo's own App ID in the demo build and the base game's App ID in the full game, so Manalens can count the demo players who later open the full game. 1 to 10 digits; any other value is dropped with a warning.
+
+### Patch Changes
+
+- c157555: A keepalive send that fails after `pagehide` is no longer sent again from memory (P-2909). The page is going away, so the fetch promise rejects although the browser keeps the request, and the collector most often has it. Before, the hidden-page send or a restore from the back/forward cache sent the same events again with the same message_ids. With `persistQueue`, the stored copy stays, and the next load sends it if the collector never accepted it.
+
 ## 0.11.0
 
 ### Minor Changes
