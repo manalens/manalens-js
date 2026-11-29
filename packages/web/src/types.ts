@@ -5,8 +5,8 @@ import type { LoggerOptions } from './logger';
 export type Traits = Record<string, string | number | boolean | null>;
 
 /** The browser portion of Formo's event envelope. */
-/** The screen of the device in CSS pixels, and the viewport (P-2893). */
-export interface ScreenInfo { width?: number; height?: number; density?: number; viewport_width?: number; viewport_height?: number }
+/** The screen of the device in CSS pixels (P-2893). */
+export interface ScreenInfo { width?: number; height?: number; density?: number }
 
 export interface AnalyticsEvent {
   type: 'page' | 'track' | 'identify' | 'traits';
@@ -42,7 +42,7 @@ export interface AnalyticsEvent {
     library_version?: string;
     /** Set from the `app` option on every event (browser and Electron games). */
     app?: AppInfo;
-    /** Coarse device details (P-2893): screen size, pixel density and viewport. */
+    /** Coarse device details (P-2893): screen size and pixel density. */
     screen?: ScreenInfo;
     /** The IANA time zone, for example `Europe/Berlin`. */
     timezone?: string;

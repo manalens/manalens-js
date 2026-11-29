@@ -35,9 +35,9 @@ const pixels = (value: unknown): number | undefined => typeof value === 'number'
 const definedOnly = <T extends object>(value: T): Partial<T> => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
 /**
- * Coarse device details (P-2893): the screen size and pixel density, the
- * viewport, and the IANA time zone. No other browser or hardware values: they
- * would only help fingerprinting. A value the browser does not give is left out.
+ * Coarse device details (P-2893): the screen size and pixel density, and the
+ * IANA time zone. No window size and no other browser or hardware values:
+ * they would only help fingerprinting. A value the browser does not give is left out.
  */
 export function deviceDetails(): { screen?: ScreenInfo; timezone?: string } {
   const out: { screen?: ScreenInfo; timezone?: string } = {};
@@ -47,8 +47,6 @@ export function deviceDetails(): { screen?: ScreenInfo; timezone?: string } {
       width: pixels(window.screen?.width),
       height: pixels(window.screen?.height),
       density: typeof ratio === 'number' && ratio >= 0.25 && ratio <= 16 ? Math.round(ratio * 100) / 100 : undefined,
-      viewport_width: pixels(window.innerWidth),
-      viewport_height: pixels(window.innerHeight),
     });
     if (Object.keys(screen).length) out.screen = screen;
   }

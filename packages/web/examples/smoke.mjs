@@ -3262,7 +3262,7 @@ test('store_click: an error in the click path never reaches the site', async t =
   } finally { sdk.destroy(); }
 });
 
-test('device details: screen size, density, viewport and the IANA time zone on web and app events (P-2893)', async t => {
+test('device details: screen size, density and the IANA time zone (no window size) on web and app events (P-2893)', async t => {
   for (const app of [undefined, electronApp]) {
     const { window } = browser(app ? 'app://game/index.html' : 'https://example.com/');
     Object.defineProperty(window, 'sessionStorage', { configurable: true, value: memoryStorage() });
@@ -3273,8 +3273,8 @@ test('device details: screen size, density, viewport and the IANA time zone on w
       sdk.track('level_start');
       await sdk.flush();
       const [event] = eventsOf(sent);
-      // innerHeight 0 is not a size, so it is left out.
-      assert.deepEqual(event.context.screen, { width: 2560, height: 1440, density: 1.25, viewport_width: 1280 });
+      // The window size (innerWidth, innerHeight) is not sent: it helps fingerprinting.
+      assert.deepEqual(event.context.screen, { width: 2560, height: 1440, density: 1.25 });
       assert.equal(event.context.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone);
       assert.equal(event.context.system, undefined, 'the web SDK sends no hardware');
     } finally { sdk.shutdown?.(); t.mock.restoreAll(); }
