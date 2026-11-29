@@ -1,5 +1,5 @@
 // Adapted from getformo/sdk's EventFactory and traffic-source sanitizer.
-import type { AnalyticsEvent } from './types';
+import type { AnalyticsEvent, ScreenInfo } from './types';
 import { attributionContext } from './attribution-contract';
 import { pageUrlParts } from './url-privacy';
 
@@ -27,7 +27,34 @@ export function pageContext(pageUrl = location.href, excludedParams: readonly st
     ...campaign,
     locale: navigator.language?.slice(0, 32),
     ...utcOffset(),
+    ...deviceDetails(),
   };
+}
+
+const pixels = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.min(Math.round(value), 100000) : undefined;
+const definedOnly = <T extends object>(value: T): Partial<T> => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
+
+/**
+ * Coarse device details (P-2893): the screen size and pixel density, and the
+ * IANA time zone. No window size and no other browser or hardware values:
+ * they would only help fingerprinting. A value the browser does not give is left out.
+ */
+export function deviceDetails(): { screen?: ScreenInfo; timezone?: string } {
+  const out: { screen?: ScreenInfo; timezone?: string } = {};
+  if (typeof window !== 'undefined') {
+    const ratio = window.devicePixelRatio;
+    const screen = definedOnly({
+      width: pixels(window.screen?.width),
+      height: pixels(window.screen?.height),
+      density: typeof ratio === 'number' && ratio >= 0.25 && ratio <= 16 ? Math.round(ratio * 100) / 100 : undefined,
+    });
+    if (Object.keys(screen).length) out.screen = screen;
+  }
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (typeof zone === 'string' && zone.length <= 64 && /^[A-Za-z0-9_+\-/]+$/.test(zone)) out.timezone = zone;
+  } catch { /* No Intl time zone support. */ }
+  return out;
 }
 
 /**

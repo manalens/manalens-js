@@ -2946,7 +2946,8 @@ test('app:// page with the app option: app events (channel app, context.app, no 
       assert.equal(event.context.page, undefined);
       assert.equal(event.context.referrer, undefined);
       assert.equal(event.context.utm_source, undefined);
-      assert.deepEqual(Object.keys(event.context).sort(), ['app', 'library_name', 'library_version', 'locale', 'utc_offset']);
+      // `screen` and `timezone` are device details (P-2893); this window stub has no screen.
+      assert.deepEqual(Object.keys(event.context).sort(), ['app', 'library_name', 'library_version', 'locale', 'timezone', 'utc_offset']);
       assert.equal(event.context.locale, 'en-US');
       assert.equal(event.context.library_name, 'Manalens Web SDK');
       assert.match(event.anonymous_id, uuid);
@@ -3255,4 +3256,23 @@ test('store_click: an error in the click path never reaches the site', async t =
     assert.doesNotThrow(() => click('click', [broken]));
     assert.doesNotThrow(() => click('click', [anchor('https://s.team/a/1')]));
   } finally { sdk.destroy(); }
+});
+
+test('device details: screen size, density and the IANA time zone (no window size) on web and app events (P-2893)', async t => {
+  for (const app of [undefined, electronApp]) {
+    const { window } = browser(app ? 'app://game/index.html' : 'https://example.com/');
+    Object.defineProperty(window, 'sessionStorage', { configurable: true, value: memoryStorage() });
+    Object.assign(window, { screen: { width: 2560, height: 1440 }, devicePixelRatio: 1.25, innerWidth: 1280.4, innerHeight: 0 });
+    const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+    const sdk = new Analytics({ publishableKey: 'mana_pk_device', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, ...(app ? { app } : {}) });
+    try {
+      sdk.track('level_start');
+      await sdk.flush();
+      const [event] = eventsOf(sent);
+      // The window size (innerWidth, innerHeight) is not sent: it helps fingerprinting.
+      assert.deepEqual(event.context.screen, { width: 2560, height: 1440, density: 1.25 });
+      assert.equal(event.context.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+      assert.equal(event.context.system, undefined, 'the web SDK sends no hardware');
+    } finally { sdk.shutdown?.(); t.mock.restoreAll(); }
+  }
 });

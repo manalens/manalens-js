@@ -5,6 +5,9 @@ import type { LoggerOptions } from './logger';
 export type Traits = Record<string, string | number | boolean | null>;
 
 /** The browser portion of Formo's event envelope. */
+/** The screen of the device in CSS pixels (P-2893). */
+export interface ScreenInfo { width?: number; height?: number; density?: number }
+
 export interface AnalyticsEvent {
   type: 'page' | 'track' | 'identify' | 'traits';
   event?: string;
@@ -39,6 +42,10 @@ export interface AnalyticsEvent {
     library_version?: string;
     /** Set from the `app` option on every event (browser and Electron games). */
     app?: AppInfo;
+    /** Coarse device details (P-2893): screen size and pixel density. */
+    screen?: ScreenInfo;
+    /** The IANA time zone, for example `Europe/Berlin`. */
+    timezone?: string;
   };
   properties: Record<string, string | number | boolean | null>;
   /** Persistent first-party browser ID (UUID). Absent only in consent mode before consent. */
