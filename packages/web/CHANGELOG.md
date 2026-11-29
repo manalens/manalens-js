@@ -1,5 +1,11 @@
 # @manalens/web
 
+## 0.14.0
+
+### Minor Changes
+
+- e301115: Device details: every event sends `context.screen` (screen width and height, pixel density) and `context.timezone` (the IANA name). Needs a collector that accepts them (Manalens P-2893).
+
 ## 0.13.0
 
 ### Minor Changes
