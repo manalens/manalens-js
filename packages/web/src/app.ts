@@ -28,6 +28,8 @@ export interface AppInfo {
   engine?: (typeof appEngines)[number];
   /** `steam_deck` on a Steam Deck (Steam sets the environment variable `SteamDeck=1`; an Electron main process can read it). */
   device?: (typeof appDevices)[number];
+  /** Set only from the `storeAppId` option in game mode (P-2905), never in the `app` object. */
+  store_app_id?: string;
 }
 
 const label = /^[A-Za-z0-9._+\- ]+$/;
@@ -37,6 +39,7 @@ const keys = new Set(['platform', 'storefront', 'app_version', 'build', 'engine'
 export function appInfoProblem(app: unknown): string | null {
   if (!app || typeof app !== 'object' || Array.isArray(app)) return 'app must be an object';
   const value = app as Record<string, unknown>;
+  if ('store_app_id' in value) return 'app.store_app_id is set with the storeAppId option, in game mode';
   for (const key of Object.keys(value)) if (!keys.has(key)) return `app.${key} is not a known field`;
   if (!(appPlatforms as readonly unknown[]).includes(value.platform)) return `app.platform must be one of ${appPlatforms.join(', ')}`;
   if (value.storefront !== undefined && !(appStorefronts as readonly unknown[]).includes(value.storefront)) return `app.storefront must be one of ${appStorefronts.join(', ')}`;
@@ -64,6 +67,20 @@ export function resolveAppInfo(app: unknown, warn: (message: string) => void = m
     ...(value.engine ? { engine: value.engine } : {}),
     ...(value.device ? { device: value.device } : {}),
   };
+}
+
+/**
+ * The Steam App ID of the running build (P-2905), for `context.app.store_app_id`:
+ * 1 to 10 digits, as a string. A whole number such as 480 is taken as "480".
+ * Any other value is dropped with a warning. The collector drops a bad value
+ * too, and keeps the event.
+ */
+export function resolveStoreAppId(value: unknown, warn: (message: string) => void = message => console.warn(message)): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const text = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
+  if (typeof text === 'string' && /^[0-9]{1,10}$/.test(text)) return text;
+  warn('Manalens: the storeAppId option is ignored (it must be the Steam App ID: 1 to 10 digits).');
+  return undefined;
 }
 
 /** The app object from snippet data attributes (`data-app-platform` and friends), or undefined without a platform. */
