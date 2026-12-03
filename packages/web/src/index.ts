@@ -165,7 +165,7 @@ export class Analytics {
   private deferredTraits?: Traits;
   /** The protected-traits warning is printed once per instance. */
   private warnedProtectedTraits = false;
-  /** Cross-domain tracking: the anonymous ID from `mana_aid`, sent as an `alias` event once identity is allowed. */
+  /** Cross-domain tracking: the anonymous ID from `mn_aid`, sent as an `alias` event once identity is allowed. */
   private pendingAlias?: string;
   private readonly keys: { anonymousId: string; sessionId: string; userId: string; optOut: string; firstOpen: string; gameState: string };
   /** Game mode (P-2800): game_open, sessions and errors. Only with a valid app option. */
@@ -629,11 +629,11 @@ export class Analytics {
   }
 
   /**
-   * Cross-domain tracking: the URL with `mana_aid=<anonymous ID>`. A game or
+   * Cross-domain tracking: the URL with `mn_aid=<anonymous ID>`. A game or
    * another domain opens a site with this link. The web SDK on that site
    * links the two anonymous IDs with an `alias` event, so Manalens counts one
    * player. Use it in a browser game on another domain (for example the
-   * itch.io frame). An existing `mana_aid` is replaced. Other parameters and
+   * itch.io frame). An existing `mn_aid` is replaced. Other parameters and
    * the hash stay. Returns the URL unchanged when the SDK sends no identity
    * (before consent, after optOut(), on an excluded page) or when it is not a
    * valid URL. A relative URL is resolved against the current page. The game
@@ -651,7 +651,7 @@ export class Analytics {
 
   /**
    * Send the cross-domain alias once: a `track` event `alias` with
-   * `previous_id`, the anonymous ID from `mana_aid`. This browser keeps its
+   * `previous_id`, the anonymous ID from `mn_aid`. This browser keeps its
    * own anonymous ID. It waits for consent and for an allowed page. It is
    * dropped after opt-out, reset() or setConsent(false), and when the ID is
    * this browser's own ID.
@@ -1392,13 +1392,13 @@ function retryableStatus(status: number): boolean {
   return status === 408 || status === 429 || (status >= 500 && status <= 599);
 }
 
-/** Cross-domain tracking: `?mana_aid=<anonymous ID>`, linked with an `alias` event. */
-const CROSS_DOMAIN_PARAM = 'mana_aid';
+/** Cross-domain tracking: `?mn_aid=<anonymous ID>`, linked with an `alias` event. */
+const CROSS_DOMAIN_PARAM = 'mn_aid';
 const ALIAS_EVENT = 'alias';
 const CROSS_DOMAIN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Read `mana_aid` and remove it from the address bar. Other parameters and
+ * Read `mn_aid` and remove it from the address bar. Other parameters and
  * the hash stay. Only a UUID counts, in lower case.
  */
 function takeCrossDomainId(): string | undefined {
