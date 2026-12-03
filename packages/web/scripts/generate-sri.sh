@@ -138,7 +138,6 @@ cat <<EOF
   integrity="sha384-$HASH"
   crossorigin="anonymous"
   data-publishable-key="YOUR_PUBLISHABLE_KEY"
-  data-endpoint="https://YOUR_COLLECTOR_ENDPOINT"
   defer
 ></script>
 EOF

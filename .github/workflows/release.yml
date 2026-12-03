@@ -378,7 +378,7 @@ jobs:
               echo
               echo "## Install (CDN)"
               echo
-              echo "Replace the publishable key and endpoint with your own values."
+              echo "Replace the publishable key with your own. Add data-endpoint only for a proxy or a local collector."
               echo
               echo '```html'
               cat snippet.html
