@@ -66,7 +66,12 @@ export interface AnalyticsOptions {
    * refused: never put those in browser code. Required.
    */
   publishableKey: string;
-  endpoint: string;
+  /**
+   * Collector base URL. The SDK posts to `<endpoint>/v0/events`. Default:
+   * `https://events.manalens.dev`. Set it only for a reverse proxy (your own
+   * domain, or a path such as `/mana`) or a local collector.
+   */
+  endpoint?: string;
   /**
    * The base URL for link(). Default: the endpoint
    * (`https://events.manalens.dev` takes `POST /v0/link` too). Set it when

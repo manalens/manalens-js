@@ -14,7 +14,7 @@ import { clickedHref, STORE_CLICK_EVENT, storeLink } from './store-links';
 
 /** Sent as context.library_name / library_version, like Formo's Web SDK. Keep in sync with package.json. */
 export const LIBRARY_NAME = 'Manalens Web SDK';
-export const LIBRARY_VERSION = '0.14.0';
+export const LIBRARY_VERSION = '0.16.0';
 
 export type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, Traits } from './types';
 export type { TrackingOptions } from './tracking';
@@ -34,6 +34,9 @@ const PUBLISHABLE_KEY_PREFIX = 'mana_pk_';
  * Protected traits (P-2814): only a server with the secret key may set them.
  * The collector drops them from web events, so traits() does not send them.
  */
+/** The Manalens collector. The endpoint option defaults to it; set endpoint only for a proxy or a local collector. */
+export const DEFAULT_ENDPOINT = 'https://events.manalens.dev';
+
 export const PROTECTED_TRAITS: readonly string[] = ['email', 'itch_user_id', 'stripe_customer_id', 'paddle_customer_id'];
 /** A Steam ticket for link(): hex, 32 to 4096 characters, an even number. */
 const STEAM_TICKET = /^(?:[0-9a-fA-F]{2}){16,2048}$/;
@@ -43,19 +46,19 @@ const STEAM_TICKET = /^(?:[0-9a-fA-F]{2}){16,2048}$/;
  * Manalens ingest host (events.manalens.dev) passes POST /v0/link to the API
  * (Manalens P-2979), so a page needs one Manalens host in its CSP.
  */
-function resolveApiEndpoint(options: Pick<AnalyticsOptions, 'endpoint' | 'apiEndpoint'>): string {
+function resolveApiEndpoint(options: Pick<ResolvedOptions, 'endpoint' | 'apiEndpoint'>): string {
   return (options.apiEndpoint || options.endpoint).replace(/\/$/, '');
 }
 
 /** The publishable key. Any value without the `mana_pk_` prefix is an error. */
 function resolvePublishableKey(options: Pick<AnalyticsOptions, 'publishableKey'>): string {
   const key = options.publishableKey;
-  if (!key) throw new Error('publishableKey and endpoint are required');
+  if (!key) throw new Error('publishableKey is required');
   if (!key.startsWith(PUBLISHABLE_KEY_PREFIX)) throw new Error('publishableKey must be the publishable key (mana_pk_...). Never put a secret key or an API key in browser code');
   return key;
 }
 
-type ResolvedOptions = Omit<AnalyticsOptions, 'tracking' | 'game' | 'persistQueue' | 'hangThresholdMs'> & { publishableKey: string; tracking?: TrackingOptions } & Required<Pick<AnalyticsOptions, 'autoPageviews' | 'storeClicks' | 'batchSize' | 'flushIntervalMs' | 'disabled' | 'crossSubdomainCookies' | 'retryCount' | 'maxQueueSize'>>;
+type ResolvedOptions = Omit<AnalyticsOptions, 'tracking' | 'game' | 'persistQueue' | 'hangThresholdMs'> & { publishableKey: string; endpoint: string; tracking?: TrackingOptions } & Required<Pick<AnalyticsOptions, 'autoPageviews' | 'storeClicks' | 'batchSize' | 'flushIntervalMs' | 'disabled' | 'crossSubdomainCookies' | 'retryCount' | 'maxQueueSize'>>;
 
 /** Queue limits, as in getformo/sdk's EventQueue. */
 const MAX_QUEUE_BYTES = 500 * 1024;
@@ -266,7 +269,6 @@ export class Analytics {
   };
 
   constructor(options: AnalyticsOptions) {
-    if (!options.endpoint) throw new Error('publishableKey and endpoint are required');
     const publishableKey = resolvePublishableKey(options);
     const app = resolveAppInfo(options.app);
     this.logger = new Logger(options.logger);
@@ -290,6 +292,7 @@ export class Analytics {
       // at once, in keepalive requests of at most 60000 bytes together (flushKeepalive).
       flushIntervalMs: 15000,
       ...withoutGameOptions(options),
+      endpoint: options.endpoint || DEFAULT_ENDPOINT,
       // tracking: false is the same as disabled: true (Formo's boolean form).
       disabled: options.disabled === true || options.tracking === false,
       tracking: typeof options.tracking === 'object' && options.tracking !== null ? options.tracking : undefined,
@@ -1462,6 +1465,19 @@ function stripIdentity(events: AnalyticsEvent[]): AnalyticsEvent[] {
     .map(({ anonymous_id: _a, session_id: _s, user_id: _u, ...event }) => event);
 }
 
-export function createAnalytics(options: AnalyticsOptions): Analytics {
-  return new Analytics(options);
+let instance: Analytics | undefined;
+
+/**
+ * Start the SDK and return its instance. Call it once, in the browser entry point.
+ * A later call returns the same instance and ignores its options, so code that runs
+ * twice (React strict mode, hot reload) does not start a second queue. After
+ * destroy() or shutdown(), the next call starts a new instance.
+ */
+export function init(options: AnalyticsOptions): Analytics {
+  if (instance && !instance['stopped']) {
+    if (options?.publishableKey !== instance['options'].publishableKey) console.warn('[Manalens] init() was already called with another publishableKey. The first instance is kept.');
+    return instance;
+  }
+  instance = new Analytics(options);
+  return instance;
 }

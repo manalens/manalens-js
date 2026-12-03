@@ -1,5 +1,17 @@
 # @manalens/web
 
+## 0.16.0
+
+### Minor Changes
+
+- 2615c6a: `link()` now posts to the `endpoint` by default (`https://events.manalens.dev/v0/link`), not to `https://api.manalens.dev` (Manalens P-2979). The ingest host passes the link to the API and returns its answer, so a page needs only `events.manalens.dev` in its Content Security Policy. Set `apiEndpoint` (snippet: `data-api-endpoint`) to keep the old host. With a reverse proxy as the `endpoint`, set `apiEndpoint: 'https://events.manalens.dev'`, so the link limit per IP address counts players, not your proxy. Needs the Manalens gateway that forwards `POST /v0/link`.
+
+## 0.15.0
+
+### Minor Changes
+
+- 3de0e61: Breaking: `createAnalytics()` is replaced by `init()`. `init()` returns the same instance when it is called again (React strict mode, hot reload), until `destroy()` or `shutdown()`. The `endpoint` option and the snippet's `data-endpoint` are now optional and default to `https://events.manalens.dev` (exported as `DEFAULT_ENDPOINT`). Set them only for a proxy or a local collector. To migrate, replace `createAnalytics({ publishableKey, endpoint })` with `init({ publishableKey })`. The README has new "Verify the integration" and "Content Security Policy" sections.
+
 ## 0.14.0
 
 ### Minor Changes

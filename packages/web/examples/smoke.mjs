@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
-import { Analytics, errorFingerprint, storeLink } from '../dist/index.js';
+import { Analytics, DEFAULT_ENDPOINT, errorFingerprint, init, storeLink } from '../dist/index.js';
 
 /** Minimal document.cookie emulation: host-only and domain cookies, expiry, public-suffix rejection. */
 function cookieJar({ blocked = false, publicSuffixes = ['com', 'test', 'co.uk'] } = {}) {
@@ -121,6 +121,47 @@ test('an Android app referrer such as YouTube is kept as android-app://<package>
     await sdk.flush();
     assert.equal(eventsOf(sent)[0].context.referrer, 'android-app://com.google.android.youtube');
   } finally { sdk.destroy(); }
+});
+
+test('init() defaults the endpoint to the Manalens collector', async () => {
+  browser('https://example.com/');
+  const sent = [];
+  globalThis.fetch = collector(sent);
+  const sdk = init({ publishableKey: 'mana_pk_example', flushIntervalMs: 60000 });
+  try {
+    await sdk.flush();
+    assert.equal(DEFAULT_ENDPOINT, 'https://events.manalens.dev');
+    assert.equal(sent[0].url, 'https://events.manalens.dev/v0/events');
+  } finally { sdk.destroy(); }
+});
+
+test('init() returns the same instance until it is destroyed', async () => {
+  browser('https://example.com/');
+  globalThis.fetch = collector([]);
+  const warn = console.warn; const warnings = []; console.warn = message => warnings.push(message);
+  try {
+    const first = init({ publishableKey: 'mana_pk_example', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+    assert.equal(init({ publishableKey: 'mana_pk_example', endpoint: 'https://collector.example' }), first);
+    assert.equal(warnings.length, 0);
+    assert.equal(init({ publishableKey: 'mana_pk_other' }), first);
+    assert.equal(warnings.length, 1);
+    first.destroy();
+    const second = init({ publishableKey: 'mana_pk_example', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+    assert.notEqual(second, first);
+    second.destroy();
+  } finally { console.warn = warn; }
+});
+
+test('browser snippet works without data-endpoint', async () => {
+  const { window, document } = browser('https://example.com/');
+  document.currentScript = { dataset: { publishableKey: 'mana_pk_example' } };
+  const urls = [];
+  const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
+  vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async (url) => { urls.push(url); return { ok: true }; } });
+  assert.ok(window.manalens);
+  await window.manalens.flush();
+  assert.equal(urls[0], 'https://events.manalens.dev/v0/events');
+  window.manalens.destroy();
 });
 
 test('browser snippet initializes and sends a pageview', async () => {
@@ -1452,7 +1493,7 @@ test('publishableKey takes the publishable key: only mana_pk_ keys pass; secret 
   for (const key of ['mana_sk_abc', 'mana_api_abc', 'pk_abc', 'abc']) {
     assert.throws(() => new Analytics({ publishableKey: key, endpoint: 'https://collector.example', disabled: true }), /publishable key \(mana_pk_/, key);
   }
-  assert.throws(() => new Analytics({ endpoint: 'https://collector.example', disabled: true }), /publishableKey and endpoint are required/);
+  assert.throws(() => new Analytics({ endpoint: 'https://collector.example', disabled: true }), /publishableKey is required/);
 });
 
 test('the publishable key is sent in x-publishable-key only, and the writeKey option is ignored', async t => {
@@ -1463,7 +1504,7 @@ test('the publishable key is sent in x-publishable-key only, and the writeKey op
   sdk.track('header_check'); await sdk.flush(); sdk.destroy();
   assert.equal(sent[0]['x-publishable-key'], 'mana_pk_header');
   assert.equal(sent[0]['x-write-key'], undefined);
-  assert.throws(() => new Analytics({ writeKey: 'mana_pk_alias', endpoint: 'https://collector.example', disabled: true }), /publishableKey and endpoint are required/);
+  assert.throws(() => new Analytics({ writeKey: 'mana_pk_alias', endpoint: 'https://collector.example', disabled: true }), /publishableKey is required/);
 });
 
 test('snippet: data-publishable-key works; data-write-key is not read', async () => {

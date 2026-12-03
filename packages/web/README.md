@@ -30,7 +30,6 @@ Add this tag to the `<head>` of every page. Pin the exact version and keep the
   integrity="sha384-REPLACE_WITH_THE_HASH_FROM_THE_RELEASE_NOTES"
   crossorigin="anonymous"
   data-publishable-key="YOUR_PUBLISHABLE_KEY"
-  data-endpoint="https://YOUR_COLLECTOR_ENDPOINT"
   defer
 ></script>
 ```
@@ -53,6 +52,54 @@ available as `window.manalens`.
 ```sh
 npm install @manalens/web
 ```
+
+```ts
+import { init } from '@manalens/web';
+
+const analytics = init({ publishableKey: 'YOUR_PUBLISHABLE_KEY' });
+```
+
+Call `init()` once, in the browser entry point. A later call returns the same
+instance and ignores its options, so code that runs twice (React strict mode,
+hot reload) does not start a second queue. After `destroy()` or `shutdown()`,
+the next `init()` starts a new instance. To run more than one instance on a
+page, use `new Analytics(options)`.
+
+### Verify the integration
+
+Turn on logging while you check the setup: `logger: { enabled: true }` with
+npm, or `data-debug="true"` on the snippet.
+
+1. Console: look for the start message and a `page` event on load, then your
+   `track()` calls.
+2. Network tab: look for `POST https://events.manalens.dev/v0/events`
+   (or your proxy) with status 2xx. The SDK sends every 15 seconds, after 30
+   events, and when the page is hidden.
+
+Turn logging off before you ship.
+
+### Content Security Policy
+
+If your site sends a `Content-Security-Policy` header, allow the collector so
+the SDK can send events:
+
+```http
+Content-Security-Policy: connect-src 'self' https://events.manalens.dev
+```
+
+| Directive | Source | When |
+| --- | --- | --- |
+| `connect-src` | `https://events.manalens.dev` | Always (events, and `link()`: see [Verify Steam ownership](#verify-steam-ownership)) |
+| `script-src` | `https://cdn.manalens.dev` | Only for the [HTML snippet](#html-snippet-cdn) |
+
+With a reverse proxy (the `endpoint` option), allow that origin instead;
+`'self'` covers a same-origin path such as `/mana`. cdn.manalens.dev serves
+only this SDK, so allowing it does not allow other scripts. The SDK needs no
+`'unsafe-inline'` and no `'unsafe-eval'`: it runs no inline code, uses no
+`eval()`, and adds no styles. The snippet is set up with `data-*` attributes,
+so a nonce is needed only for your own inline scripts that call
+`window.manalens`. Add these sources to the directives you already have: a
+`connect-src` directive replaces `default-src` for requests.
 
 ## Browser storage
 
@@ -104,11 +151,10 @@ consent before analytics storage can use the optional consent mode below.
 ## Usage
 
 ```ts
-import { createAnalytics } from '@manalens/web';
+import { init } from '@manalens/web';
 
-const analytics = createAnalytics({
+const analytics = init({
   publishableKey: 'YOUR_PUBLISHABLE_KEY',
-  endpoint: 'https://api.example.com',
   // crossSubdomainCookies: false, // optional: host-only cookies (default true)
 });
 analytics.track('signup_completed', { plan: 'starter' });
@@ -119,7 +165,7 @@ analytics.track('signup_completed', { plan: 'starter' });
 | Option | Default | Notes |
 | --- | --- | --- |
 | `publishableKey` | required | The project publishable key (`mana_pk_...`). Safe to ship in a page or a game build. Any other value, such as a secret key (`mana_sk_`) or an API key (`mana_api_`), throws an error. Sent in the `x-publishable-key` header. |
-| `endpoint` | required | Collector base URL (origin, or a reverse proxy prefix such as `/mana`). The SDK posts to `<endpoint>/v0/events`. |
+| `endpoint` | `https://events.manalens.dev` | Collector base URL. Set it only for a reverse proxy (your own origin, or a path such as `/mana`) or a local collector. The SDK posts to `<endpoint>/v0/events`. Snippet: `data-endpoint` |
 | `apiEndpoint` | `endpoint` | Base URL of `link()`. `https://events.manalens.dev` takes `POST /v0/link` too, so a page needs one Manalens host in its CSP. With a reverse proxy, set it to `https://events.manalens.dev`: the link limit per IP address would count every player as your proxy. Snippet: `data-api-endpoint` |
 | `crossSubdomainCookies` | `true` | Apex-domain identity cookies; `false` for host-only |
 | `autoPageviews` | `true` | Initial pageview, SPA navigation (`history.pushState` / `replaceState`), back and forward (`popstate`) and `manalens:navigate`; see [Pageviews](#pageviews). Snippet: `data-auto-pageviews="false"` |
@@ -188,7 +234,7 @@ Network errors (offline) do not call it: those events wait in memory and go
 out when the network is back. An error thrown in the handler is caught.
 
 ```ts
-createAnalytics({ publishableKey, endpoint, errorHandler: error => reportToSentry(error) });
+init({ publishableKey, errorHandler: error => reportToSentry(error) });
 ```
 
 ### Logging
@@ -214,7 +260,7 @@ Logs never contain property values, traits, user IDs or keys.
 also when the SDK is disabled. An error thrown in it is caught and logged.
 
 ```ts
-createAnalytics({ publishableKey, endpoint, ready: analytics => analytics.track('app_loaded') });
+init({ publishableKey, ready: analytics => analytics.track('app_loaded') });
 ```
 
 The snippet makes `window.manalens` and then dispatches
@@ -235,8 +281,8 @@ first:
 Send nothing from some hosts, paths or timezones (adapted from Formo's SDK):
 
 ```js
-createAnalytics({
-  publishableKey, endpoint,
+init({
+  publishableKey,
   tracking: {
     excludeHosts: ['localhost', 'staging.example.com', '*.vercel.app'],
     excludePaths: ['/admin/*', '/internal'],
@@ -491,7 +537,7 @@ that shows a consent banner before analytics storage, should set
   events.
 
 ```ts
-const analytics = createAnalytics({ publishableKey, endpoint, requireConsent: true });
+const analytics = init({ publishableKey, requireConsent: true });
 consentManager.onChange(granted => analytics.setConsent(granted));
 ```
 
@@ -511,9 +557,8 @@ filters and breakdowns (platform, storefront, version, build, engine) and
 user agent.
 
 ```ts
-const analytics = createAnalytics({
+const analytics = init({
   publishableKey: 'YOUR_PUBLISHABLE_KEY',
-  endpoint: 'https://api.example.com',
   app: { platform: 'web', storefront: 'itch', app_version: '1.4.0', build: '571', engine: 'other' },
 });
 analytics.track('game_open', { is_first_open: true });
@@ -547,7 +592,7 @@ players with no Steam link). The Godot, Unity, and Unreal SDKs read the App ID
 from the Steam API; a browser has none, so set it by hand.
 
 ```js
-new Analytics({ publishableKey, endpoint, app: { platform: 'web', storefront: 'steam', store_app_id: '4001' }, game: true });
+init({ publishableKey, app: { platform: 'web', storefront: 'steam', store_app_id: '4001' }, game: true });
 ```
 
 The value is 1 to 10 digits, as a string (a whole number such as `480` also
@@ -583,9 +628,8 @@ Set `app` with the right `platform` and `storefront`. For a Steam build on
 Windows:
 
 ```ts
-const analytics = createAnalytics({
+const analytics = init({
   publishableKey: 'YOUR_PUBLISHABLE_KEY',
-  endpoint: 'https://events.manalens.dev',
   app: { platform: 'windows', storefront: 'steam', app_version: '1.4.0', build: '571', engine: 'other' },
   game: true,
 });
@@ -603,9 +647,8 @@ because the page host is not on the project domain. `http` and `https` pages
 ### Game mode
 
 ```ts
-const analytics = createAnalytics({
+const analytics = init({
   publishableKey: 'YOUR_PUBLISHABLE_KEY',
-  endpoint: 'https://api.example.com',
   app: { platform: 'web', storefront: 'itch', app_version: '1.4.0', build: '571', engine: 'other' },
   game: true,
 });
@@ -769,7 +812,7 @@ it, add `*.itch.zone` again (or click **Restore default**). For CrazyGames, add
 
 ## Snippet attributes
 
-`data-publishable-key` and `data-endpoint` are required. The snippet shares identity across subdomains by default. Add
+`data-publishable-key` is required. Add `data-endpoint` only for a proxy or a local collector. The snippet shares identity across subdomains by default. Add
 `data-cross-subdomain="false"` to set `crossSubdomainCookies: false`. Add
 `data-require-consent="true"` for consent mode and call
 `window.manalens.setConsent(true)` from your banner. Add
@@ -780,7 +823,7 @@ console logs. Add the `data-app-*` attributes for a browser game (see above).
 | Attribute | Option |
 | --- | --- |
 | `data-publishable-key` | `publishableKey` (required) |
-| `data-endpoint` | `endpoint` (required) |
+| `data-endpoint` | `endpoint` (default `https://events.manalens.dev`) |
 | `data-api-endpoint` | `apiEndpoint` |
 | `data-cross-subdomain="false"` | `crossSubdomainCookies: false` |
 | `data-require-consent="true"` | `requireConsent: true` |
