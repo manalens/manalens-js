@@ -1,19 +1,20 @@
-import { Analytics } from './index';
+import { init } from './index';
 import { appInfoFromDataset } from './app';
 import type { AnalyticsOptions } from './types';
 
 declare global {
-  interface Window { manalens?: Analytics; }
+  interface Window { manalens?: ReturnType<typeof init>; }
 }
 
 if (typeof document !== 'undefined') {
   const script = document.currentScript as HTMLScriptElement | null;
   const publishableKey = script?.dataset.publishableKey;
   const endpoint = script?.dataset.endpoint;
-  if (publishableKey && endpoint) {
-    window.manalens = new Analytics({
+  if (publishableKey) {
+    window.manalens = init({
       publishableKey,
-      endpoint,
+      // data-endpoint: only for a proxy or a local collector. Default: https://events.manalens.dev
+      ...(endpoint ? { endpoint } : {}),
       // data-api-endpoint: the API base URL of link(), when it is not the endpoint with events. changed to api.
       ...(script?.dataset.apiEndpoint ? { apiEndpoint: script.dataset.apiEndpoint } : {}),
       crossSubdomainCookies: script?.dataset.crossSubdomain !== 'false',
