@@ -168,8 +168,8 @@ export class Analytics {
   private deferredTraits?: Traits;
   /** The protected-traits warning is printed once per instance. */
   private warnedProtectedTraits = false;
-  /** A game handoff (`mana_handoff`) read on load, sent once identity is allowed (P-2523). */
-  private handoff?: Handoff;
+  /** Cross-domain tracking: the anonymous ID from `mn_aid`, sent as an `alias` event once identity is allowed. */
+  private pendingAlias?: string;
   private readonly keys: { anonymousId: string; sessionId: string; userId: string; optOut: string; firstOpen: string; gameState: string; queue: string };
   /** Game mode (P-2800): game_open, sessions and errors. Only with a valid app option. */
   private readonly game: boolean;
@@ -331,16 +331,16 @@ export class Analytics {
   private start(): void {
     if (typeof window === 'undefined') return;
     if (this.options.disabled) { this.logger.log('info', 'Disabled: no events and no browser storage'); return; }
-    // A game's handoff parameter leaves the address bar at once, so it is not
+    // The cross-domain parameter leaves the address bar at once, so it is not
     // bookmarked, shared or sent as part of any URL.
-    this.handoff = takeHandoff();
+    this.pendingAlias = takeCrossDomainId();
     // In consent mode, no cookie or localStorage is touched until setConsent(true).
     // The opt-out flag is a strictly necessary preference: honour it in every mode.
     this.optedOut = readOptOut(this.keys.optOut);
     // An excluded timezone is visitor-level: nothing is sent, nothing stored,
     // and an existing identity is deleted (deletion needs no consent).
     this.timezoneExcluded = timezoneExcluded(this.options.tracking?.excludeTimezones);
-    if (this.timezoneExcluded) { this.clearIdentityStorage(); void this.persist?.clear(); removeLocal(this.keys.firstOpen); this.handoff = undefined; this.logger.log('info', 'Excluded timezone: nothing is sent'); return; }
+    if (this.timezoneExcluded) { this.clearIdentityStorage(); void this.persist?.clear(); removeLocal(this.keys.firstOpen); this.pendingAlias = undefined; this.logger.log('info', 'Excluded timezone: nothing is sent'); return; }
     // On an excluded host or path, no identity is written until an allowed page.
     if (this.identityAllowed() && !this.pageExcluded()) this.loadIdentity();
     // Record the landing page's acquisition touch before any navigation
@@ -368,7 +368,7 @@ export class Analytics {
       this.hangWatchdog?.start();
       this.startGame();
     }
-    this.sendHandoff();
+    this.sendAlias();
     // App events have no page views.
     if (this.options.autoPageviews && !this.appChannel) {
       this.page();
@@ -550,7 +550,7 @@ export class Analytics {
       this.loadIdentity();
       this.restorePersisted();
       this.startGame();
-      this.sendHandoff();
+      this.sendAlias();
       // On an excluded page, keep the identify and the traits until the visitor reaches an allowed page.
       if (this.pageExcluded()) return;
       const traits = this.deferredIdentify;
@@ -566,7 +566,7 @@ export class Analytics {
     this.userId = undefined;
     this.deferredIdentify = undefined;
     this.deferredTraits = undefined;
-    this.handoff = undefined;
+    this.pendingAlias = undefined;
     this.pending = stripIdentity(this.pending);
     // No consent: no stored events, no first open, no game session or error history.
     this.forgetGameState();
@@ -586,7 +586,7 @@ export class Analytics {
     this.userId = undefined;
     this.deferredIdentify = undefined;
     this.deferredTraits = undefined;
-    this.handoff = undefined;
+    this.pendingAlias = undefined;
     // Deletion needs no consent, so storage is cleared in every mode.
     if (typeof window === 'undefined' || this.options.disabled) return;
     this.clearIdentityStorage();
@@ -643,37 +643,39 @@ export class Analytics {
   }
 
   /**
-   * A link to your website that keeps this player (P-2889): the URL with
-   * `mana_handoff=<anonymous ID>.<unix seconds>`. The web SDK on that site
-   * joins the two IDs into one player. For a browser game on another domain
-   * (for example the itch.io frame). The value holds the current time and the
-   * collector accepts it for 10 minutes, so call it when the player clicks.
-   * Returns the URL unchanged when the SDK sends no identity (before consent,
-   * after optOut(), on an excluded page) or when it is not a valid URL. A
-   * relative URL is resolved against the current page. The Godot, Unity and
-   * Unreal SDKs have the same function (get_handoff_url, GetHandoffUrl).
+   * Cross-domain tracking: the URL with `mn_aid=<anonymous ID>`. A game or
+   * another domain opens a site with this link. The web SDK on that site
+   * links the two anonymous IDs with an `alias` event, so Manalens counts one
+   * player. Use it in a browser game on another domain (for example the
+   * itch.io frame). An existing `mn_aid` is replaced. Other parameters and
+   * the hash stay. Returns the URL unchanged when the SDK sends no identity
+   * (before consent, after optOut(), on an excluded page) or when it is not a
+   * valid URL. A relative URL is resolved against the current page. The game
+   * SDKs have the same function: get_cross_domain_url() in Godot,
+   * GetCrossDomainUrl() in Unity and Unreal.
    */
-  getHandoffUrl(url: string): string {
+  getCrossDomainUrl(url: string): string {
     const id = this.getAnonymousId();
     if (!id) return url;
     let target: URL;
     try { target = new URL(url, typeof location === 'undefined' ? undefined : location.href); } catch { return url; }
-    target.searchParams.set(HANDOFF_PARAM, `${id}.${Math.floor(Date.now() / 1000)}`);
+    target.searchParams.set(CROSS_DOMAIN_PARAM, id);
     return target.toString();
   }
 
   /**
-   * Send the game handoff once: a `track` event `identity_handoff` with the
-   * game's anonymous ID and the time the game made the link. It waits for
-   * consent and for an allowed page; it is dropped after opt-out, reset() or
-   * setConsent(false), and when the game ID is this browser's own ID.
+   * Send the cross-domain alias once: a `track` event `alias` with
+   * `previous_id`, the anonymous ID from `mn_aid`. This browser keeps its
+   * own anonymous ID. It waits for consent and for an allowed page. It is
+   * dropped after opt-out, reset() or setConsent(false), and when the ID is
+   * this browser's own ID.
    */
-  private sendHandoff(): void {
-    const handoff = this.handoff;
-    if (!handoff || !this.active() || !this.identityAllowed() || this.pageExcluded()) return;
-    this.handoff = undefined;
-    if (handoff.source === this.getAnonymousId()) return;
-    this.enqueue('track', HANDOFF_EVENT, { source_anonymous_id: handoff.source, handoff_at: handoff.at });
+  private sendAlias(): void {
+    const previousId = this.pendingAlias;
+    if (!previousId || !this.active() || !this.identityAllowed() || this.pageExcluded()) return;
+    this.pendingAlias = undefined;
+    if (previousId === this.getAnonymousId()) return;
+    this.enqueue('track', ALIAS_EVENT, { previous_id: previousId });
   }
 
   /**
@@ -1428,23 +1430,24 @@ function retryableStatus(status: number): boolean {
   return status === 408 || status === 429 || (status >= 500 && status <= 599);
 }
 
-/** Game to website identity handoff (P-2523, renamed in P-2889): `?mana_handoff=<game anonymous ID>.<unix seconds>`. */
-const HANDOFF_PARAM = 'mana_handoff';
-const HANDOFF_EVENT = 'identity_handoff';
-const HANDOFF = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{1,12})$/i;
-type Handoff = { source: string; at: number };
+/** Cross-domain tracking: `?mn_aid=<anonymous ID>`, linked with an `alias` event. */
+const CROSS_DOMAIN_PARAM = 'mn_aid';
+const ALIAS_EVENT = 'alias';
+const CROSS_DOMAIN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Read `mana_handoff` and remove it from the address bar (other parameters and the hash stay). */
-function takeHandoff(): Handoff | undefined {
+/**
+ * Read `mn_aid` and remove it from the address bar. Other parameters and
+ * the hash stay. Only a UUID counts, in lower case.
+ */
+function takeCrossDomainId(): string | undefined {
   if (typeof location === 'undefined') return undefined;
   let url: URL;
   try { url = new URL(location.href); } catch { return undefined; }
-  const raw = url.searchParams.get(HANDOFF_PARAM);
+  const raw = url.searchParams.get(CROSS_DOMAIN_PARAM);
   if (raw === null) return undefined;
-  url.searchParams.delete(HANDOFF_PARAM);
+  url.searchParams.delete(CROSS_DOMAIN_PARAM);
   try { history.replaceState(history.state, '', url.toString()); } catch { /* no history API */ }
-  const match = HANDOFF.exec(raw);
-  return match ? { source: match[1].toLowerCase(), at: Number(match[2]) } : undefined;
+  return CROSS_DOMAIN_ID.test(raw) ? raw.toLowerCase() : undefined;
 }
 
 /** Dispatched on window after history.pushState / replaceState. */
