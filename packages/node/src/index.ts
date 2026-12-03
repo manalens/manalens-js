@@ -7,8 +7,8 @@
 
 export { Manalens, SDK_VERSION, PROTECTED_TRAITS } from './Manalens.js';
 export { ValidationError } from './validators/index.js';
-export { sdkCookieName } from './cookie-name.js';
-export type { SdkCookie } from './cookie-name.js';
+export { sdkCookieName, SDK_COOKIES, anonymousIdCookie, ensureAnonymousId, ANONYMOUS_ID_MAX_AGE_SECONDS } from './cookies.js';
+export type { SdkCookie, AnonymousIdCookie, AnonymousIdCookieOptions, CookieRequest, CookieResponse, EnsureAnonymousIdOptions } from './cookies.js';
 export { APP_PLATFORMS, APP_STOREFRONTS, APP_ENGINES, APP_DEVICES } from './types/index.js';
 export type {
   Mode,

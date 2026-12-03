@@ -5,8 +5,27 @@ import type { LoggerOptions } from './logger';
 export type Traits = Record<string, string | number | boolean | null>;
 
 /** The browser portion of Formo's event envelope. */
-/** The screen of the device in CSS pixels (P-2893). */
-export interface ScreenInfo { width?: number; height?: number; density?: number }
+/**
+ * The screen of the device in CSS pixels (P-2893), and the window's
+ * viewport (`innerWidth`, `innerHeight`) at the event (P-3031).
+ */
+export interface ScreenInfo { width?: number; height?: number; density?: number; viewport_width?: number; viewport_height?: number }
+
+/**
+ * Device facts (P-3031, manalens sdks/SPEC.md "Device details"). Chromium
+ * only: `os_version`, `cpu_arch`, and `device_model` on Android (UA client
+ * hints). Game mode only: `cpu_cores`, `memory_mb`, `gpu` (the WebGL
+ * renderer) and `graphics_api`. Never joined into an ID.
+ */
+export interface SystemInfo {
+  os_version?: string;
+  cpu_arch?: 'x64' | 'x86' | 'arm64' | 'arm';
+  cpu_cores?: number;
+  memory_mb?: number;
+  gpu?: string;
+  graphics_api?: 'webgl2' | 'webgl';
+  device_model?: string;
+}
 
 export interface AnalyticsEvent {
   type: 'page' | 'track' | 'identify' | 'traits';
@@ -42,8 +61,10 @@ export interface AnalyticsEvent {
     library_version?: string;
     /** Set from the `app` option on every event (browser and Electron games). */
     app?: AppInfo;
-    /** Coarse device details (P-2893): screen size and pixel density. */
+    /** Device details (P-2893, P-3031): screen size, pixel density and viewport. */
     screen?: ScreenInfo;
+    /** Device facts (P-3031); see SystemInfo. Left out when there are none. */
+    system?: SystemInfo;
     /** The IANA time zone, for example `Europe/Berlin`. */
     timezone?: string;
   };
@@ -86,6 +107,19 @@ export interface AnalyticsOptions {
    * like Formo. Set false for host-only cookies.
    */
   crossSubdomainCookies?: boolean;
+  /**
+   * The site's server sets the `mn_anonymous_id` cookie (P-3026), for example
+   * with `ensureAnonymousId()` of `@manalens/node` in a middleware. Default
+   * false. Safari keeps a cookie that JavaScript writes for at most 7 days,
+   * but a cookie from the site's own server in a `Set-Cookie` header for its
+   * full lifetime. When true, the SDK reads the cookie and never writes,
+   * refreshes or moves it from JavaScript. When the cookie is missing (a
+   * static page, the first request), the SDK creates and stores the ID
+   * itself, as without the option. `reset()`, `optOut()` and
+   * `setConsent(false)` still delete it. The session, user ID and opt-out
+   * cookies stay with the SDK.
+   */
+  serverCookie?: boolean;
   /**
    * Consent mode, default false. When true, no cookie or localStorage is read
    * or written, and events carry no anonymous_id / session_id / user_id, until

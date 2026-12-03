@@ -18,6 +18,8 @@ if (typeof document !== 'undefined') {
       // data-api-endpoint: the base URL of link(), when it is not the endpoint.
       ...(script?.dataset.apiEndpoint ? { apiEndpoint: script.dataset.apiEndpoint } : {}),
       crossSubdomainCookies: script?.dataset.crossSubdomain !== 'false',
+      // data-server-cookie="true": the site's server sets mn_anonymous_id; the SDK only reads it.
+      serverCookie: script?.dataset.serverCookie === 'true',
       requireConsent: script?.dataset.requireConsent === 'true',
       // data-auto-pageviews="false": no automatic page views; call page() yourself.
       autoPageviews: script?.dataset.autoPageviews !== 'false',

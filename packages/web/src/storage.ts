@@ -8,11 +8,11 @@ export interface CookieOptions {
   domain?: string;
 }
 
-const PREFIX = 'mana';
-const PROBE = '__mana_domain_probe';
+const PREFIX = 'mn';
+const PROBE = '__mn_domain_probe';
 const EXPIRED = 'Thu, 01 Jan 1970 00:00:00 GMT';
 
-/** Short, stable FNV-1a hash so cookie names never contain the raw publishable key. */
+/** Short, stable FNV-1a hash so storage keys never contain the raw publishable key. */
 function hashKey(value: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {
@@ -22,7 +22,25 @@ function hashKey(value: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-/** Project-scoped storage key, e.g. `mana_1a2b3c4d_anonymous-id`. */
+/**
+ * The identity cookies (P-3025): fixed names, without a hash of the
+ * publishable key, so a key rotation keeps the visitor, the session and the
+ * opt-out. Every Manalens project on a domain shares them. The localStorage
+ * and memory fallbacks (and sessionStorage on an installed-app page) use the
+ * same names. `@manalens/node` exports the same names (`SDK_COOKIES`).
+ */
+export const IDENTITY_KEYS = {
+  anonymousId: `${PREFIX}_anonymous_id`,
+  sessionId: `${PREFIX}_session_id`,
+  userId: `${PREFIX}_user_id`,
+  optOut: `${PREFIX}_opt_out`,
+} as const;
+
+/**
+ * A per-project key of local state (the stored queue, the first open, the
+ * saved game session state), e.g. `mn_1a2b3c4d_queue`: the FNV-1a hash of the
+ * publishable key keeps two projects on one origin apart.
+ */
 export function storageKey(publishableKey: string, name: string): string {
   return `${PREFIX}_${hashKey(publishableKey)}_${name}`;
 }
@@ -119,7 +137,12 @@ export function removeCookie(key: string): void {
   const name = encodeURIComponent(key);
   writeCookieJar(`${name}=; path=/; expires=${EXPIRED}`);
   const apex = getApexDomain();
-  if (apex) writeCookieJar(`${name}=; path=/; domain=.${apex}; expires=${EXPIRED}`);
+  if (!apex || typeof location === 'undefined') return;
+  // Every domain from the host up to the apex: a server can set the cookie on
+  // an intermediate domain (`team.example.com` for `play.team.example.com`).
+  const parts = location.hostname.split('.');
+  const apexLength = apex.split('.').length;
+  for (let i = parts.length; i >= apexLength; i--) writeCookieJar(`${name}=; path=/; domain=.${parts.slice(-i).join('.')}; expires=${EXPIRED}`);
 }
 
 function localStore(): Storage | undefined {

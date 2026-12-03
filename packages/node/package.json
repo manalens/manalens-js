@@ -1,6 +1,6 @@
 {
   "name": "@manalens/node",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Manalens for Node.js: server events and Electron main-process app events.",
   "keywords": [
     "game-analytics",
@@ -37,6 +37,16 @@
       "require": {
         "types": "./dist/cjs/index.d.ts",
         "default": "./dist/cjs/index.js"
+      }
+    },
+    "./cookies": {
+      "import": {
+        "types": "./dist/esm/cookies.d.ts",
+        "default": "./dist/esm/cookies.js"
+      },
+      "require": {
+        "types": "./dist/cjs/cookies.d.ts",
+        "default": "./dist/cjs/cookies.js"
       }
     },
     "./package.json": "./package.json"

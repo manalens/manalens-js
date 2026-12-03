@@ -52,8 +52,28 @@ function persist(key: string, value: string, maxAge: number, crossSubdomain: boo
   volatile.set(key, value);
 }
 
-/** Read the anonymous ID (cookie, then localStorage, then memory) or create one, and re-persist it. */
-export function generateAnonymousId(key: string, crossSubdomain: boolean): string {
+/**
+ * The `serverCookie` option (P-3026): the site's server sets the anonymous
+ * ID cookie in a `Set-Cookie` header. Safari caps a cookie that JavaScript
+ * writes at 7 days, but not one from the site's own server, so the SDK then
+ * only reads it: rewriting it from JavaScript would make it a capped cookie
+ * again. Each SDK instance passes its own setting, so another instance on the
+ * page cannot turn it off. `onMissing` runs when the cookie is not there.
+ */
+export interface ServerCookie { onMissing?: () => void }
+
+/**
+ * Read the anonymous ID (cookie, then localStorage, then memory) or create
+ * one, and re-persist it. With `serverCookie`, a valid cookie is returned
+ * without any write; without it (a static page, the first request) the ID is
+ * created and stored as without the option.
+ */
+export function generateAnonymousId(key: string, crossSubdomain: boolean, serverCookie?: ServerCookie): string {
+  if (serverCookie) {
+    const fromServer = validId(getCookie(key));
+    if (fromServer) return fromServer;
+    serverCookie.onMissing?.();
+  }
   const id = validId(getCookie(key)) ?? validId(readLocal(key)) ?? validId(volatile.get(key)) ?? randomId();
   // Re-setting on every read refreshes the one-year expiry and migrates a
   // legacy host-only cookie to the apex domain when cross-subdomain is on.

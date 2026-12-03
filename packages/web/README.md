@@ -104,21 +104,32 @@ so a nonce is needed only for your own inline scripts that call
 ## Browser storage
 
 On first load the SDK creates a random UUID `anonymous_id` and stores it in a
-first-party cookie (`mana_<hash of publishable key>_anonymous-id`, one year,
-`SameSite=Lax`, `Secure` on HTTPS). If the browser rejects the cookie, the ID
-goes to `localStorage` under the same key, and then to page memory. When a
-cookie later works again, the SDK adopts the stored ID into the cookie and
-removes the `localStorage` copy. Every event carries `anonymous_id`.
+first-party cookie (`mn_anonymous_id`, one year, `SameSite=Lax`, `Secure` on
+HTTPS). If the browser rejects the cookie, the ID goes to `localStorage` under
+the same key, and then to page memory. When a cookie later works again, the
+SDK adopts the stored ID into the cookie and removes the `localStorage` copy.
+Every event carries `anonymous_id`.
 
-| Key suffix | Where | Lifetime | Purpose |
+The identity keys have fixed names. They do not depend on the publishable key,
+so a new publishable key keeps the visitor, the session and the opt-out. Every
+Manalens project on a domain shares them: two projects on one site see the
+same `anonymous_id`, and `reset()`, `optOut()` or `setConsent(false)` in one
+of them clears the identity of both. The local state of a project (the stored
+queue, the first open, the game session state) has a key with
+`<hash>`, the FNV-1a hash of the publishable key as 8 hex characters.
+
+| Key | Where | Lifetime | Purpose |
 | --- | --- | --- | --- |
-| `anonymous-id` | cookie, else localStorage, else memory | 1 year, refreshed on each event | Persistent browser ID |
-| `session-id` | cookie, else localStorage, else memory | 30 minutes of inactivity, and at most 24 hours from the start of the session | `session_id` on each event |
-| `user-id` | cookie (browser session); sessionStorage on an installed-app page | Until the browser or app closes, or `reset()` | `user_id` set by `identify()` |
-| `opt-out` | cookie and localStorage | 1 year | Set by `optOut()` |
-| `first-open` | localStorage, else memory | Until `optOut()` or `setConsent(false)` | Game mode only: the time of the first `game_open` |
-| `game-state` | localStorage | While a game session is open; removed on `pagehide`, `shutdown()`, `destroy()`, `reset()`, `optOut()` and `setConsent(false)` | Game mode only: one entry per open tab (session ID, last write time, focus, build, version), for `game_crash` |
-| `queue` | IndexedDB, else localStorage | Until the collector accepts the events; at most 1000 events and 7 days | `persistQueue` only: unsent events |
+| `mn_anonymous_id` | cookie, else localStorage, else memory | 1 year, refreshed on each event | Persistent browser ID |
+| `mn_session_id` | cookie, else localStorage, else memory | 30 minutes of inactivity, and at most 24 hours from the start of the session | `session_id` on each event |
+| `mn_user_id` | cookie (browser session); sessionStorage on an installed-app page | Until the browser or app closes, or `reset()` | `user_id` set by `identify()` |
+| `mn_opt_out` | cookie and localStorage | 1 year | Set by `optOut()` |
+| `mn_<hash>_first_open` | localStorage, else memory | Until `optOut()` or `setConsent(false)` | Game mode only: the time of the first `game_open` |
+| `mn_<hash>_game_state` | localStorage | While a game session is open; removed on `pagehide`, `shutdown()`, `destroy()`, `reset()`, `optOut()` and `setConsent(false)` | Game mode only: one entry per open tab (session ID, last write time, focus, build, version), for `game_crash` |
+| `mn_<hash>_queue` | IndexedDB (a database of that name), else localStorage | Until the collector accepts the events; at most 1000 events and 7 days | `persistQueue` only: unsent events |
+
+The SDK also writes the short-lived cookie `__mn_domain_probe` (10 seconds,
+deleted at once) to find the apex domain.
 
 Like Formo, cookies are scoped to the apex domain (`.example.com`) by default
 (`crossSubdomainCookies: true`), so `example.com` and `play.example.com` share
@@ -132,21 +143,84 @@ SDK 0.1 or from `crossSubdomainCookies: false`) migrates to the apex domain.
 
 On an installed-app page (`app://`, `file://`, Tauri, Capacitor) with the
 `app` option, the SDK uses no cookies: browsers often refuse them on a custom
-scheme. `anonymous-id` and `session-id` go to `localStorage` (else memory),
-and `user-id` to `sessionStorage`. See
+scheme. `mn_anonymous_id` and `mn_session_id` go to `localStorage` (else
+memory), and `mn_user_id` to `sessionStorage`. See
 [Installed-app pages](#installed-app-pages-electron-tauri-capacitor).
-
-Every event also carries coarse device details: `context.screen` (`width`,
-`height`, `density`) and
-`context.timezone` (the IANA name, for example `Europe/Berlin`). The SDK reads
-no other browser or hardware values (no window size, GPU, memory, or fonts), because they
-would only help fingerprinting. Manalens shows the screen as the Resolution
-filter and breakdown.
 
 By default identity is always on, like Formo. There is no remote
 `attribution_enabled` check. To stop collection, pass `disabled: true` (the SDK
 then reads and writes no browser storage) or call `optOut()`. Sites that need
 consent before analytics storage can use the optional consent mode below.
+
+### Device details
+
+Every event carries device details (P-2893, P-3031). A value the browser does
+not give is left out, and an empty object is not sent:
+
+| Key | When | Value |
+| --- | --- | --- |
+| `context.screen.width`, `.height` | every event | `screen.width`, `screen.height` (CSS pixels) |
+| `context.screen.density` | every event | `devicePixelRatio`, two decimals |
+| `context.screen.viewport_width`, `.viewport_height` | every event | `innerWidth`, `innerHeight` at the event |
+| `context.timezone` | every event | The IANA time zone, for example `Europe/Berlin` |
+| `context.system.os_version` | Chromium | From the UA client hints: Windows `10` or `11`, the macOS or Android version |
+| `context.system.cpu_arch` | Chromium | `x64`, `x86`, `arm64` or `arm` |
+| `context.system.device_model` | Chromium on Android | The device model, for example `Pixel 8` |
+| `context.system.cpu_cores` | game mode | `navigator.hardwareConcurrency` |
+| `context.system.memory_mb` | game mode | `navigator.deviceMemory` × 1024 (the browser rounds it and caps it at 8 GB or less) |
+| `context.system.gpu` | game mode | The WebGL renderer (`UNMASKED_RENDERER_WEBGL`), for example `ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 ...)`; browsers can mask it |
+| `context.system.graphics_api` | game mode | `webgl2` or `webgl` |
+
+The SDK asks Chromium for the client hints once at start
+(`navigator.userAgentData.getHighEntropyValues`). They arrive a moment later,
+so the first events of a page (the first page view, `session_start`) can lack
+them. Other browsers send no `system` values outside game mode. In game mode
+the SDK reads the CPU, memory and GPU once, at the first event; for the GPU
+it makes a throwaway WebGL context and releases it at once. Websites (without
+`game`) never make a WebGL context and send no CPU, memory or GPU.
+
+Privacy: these are device facts only, sent so you can see what your players
+run and triage crashes. Manalens never uses them for fingerprinting or to recognise a browser
+(the anonymous ID does that) and never joins them into an ID. They hold no
+serial numbers or hardware or advertising IDs. Manalens shows them as
+filters and breakdowns (Resolution, OS version, GPU, memory, ...).
+
+### Server-set anonymous ID cookie
+
+Safari keeps a cookie that JavaScript writes (`document.cookie`) for at most 7
+days, so a Safari visitor who comes back after a week gets a new
+`anonymous_id`. A cookie that your site's own server sets in a `Set-Cookie`
+header keeps its full lifetime. Set it with `@manalens/node`
+(`ensureAnonymousId()` or `anonymousIdCookie()`, see its README for Next.js
+and Express) and turn on `serverCookie`:
+
+```ts
+init({ publishableKey: 'YOUR_PUBLISHABLE_KEY', serverCookie: true });
+```
+
+```html
+<script src="..." data-publishable-key="YOUR_PUBLISHABLE_KEY" data-server-cookie="true"></script>
+```
+
+With `serverCookie: true`, the SDK reads `mn_anonymous_id` and never writes,
+refreshes or moves it from JavaScript (a write would make it a capped cookie
+again). Your server sets it again on each response, so the one-year expiry
+rolls. When the cookie is missing (a static page, or a page your server code
+does not run on), the SDK creates and stores the ID itself, as without the
+option, and logs it once at `debug`; your server keeps that ID on the next
+request. `reset()`, `optOut()` and `setConsent(false)` still delete the
+cookie. The session, user ID and opt-out cookies stay with the SDK.
+
+Limits:
+
+- The cookie must come from the server that serves your site. Safari 16.4
+  and later also cap a server cookie when the responding server's IP address
+  is not the site's, so a separate tracking subdomain on another host does not
+  help.
+- A static host (no server code) cannot set it, and neither can
+  events.manalens.dev (another site).
+- Do not set it on a response that a shared cache (a CDN) stores: every
+  visitor of that cached page would get the same ID.
 
 ## Usage
 
@@ -168,6 +242,7 @@ analytics.track('signup_completed', { plan: 'starter' });
 | `endpoint` | `https://events.manalens.dev` | Collector base URL. Set it only for a reverse proxy (your own origin, or a path such as `/mana`) or a local collector. The SDK posts to `<endpoint>/v0/events`. Snippet: `data-endpoint` |
 | `apiEndpoint` | `endpoint` | Base URL of `link()`. `https://events.manalens.dev` takes `POST /v0/link` too, so a page needs one Manalens host in its CSP. With a reverse proxy, set it to `https://events.manalens.dev`: the link limit per IP address would count every player as your proxy. Snippet: `data-api-endpoint` |
 | `crossSubdomainCookies` | `true` | Apex-domain identity cookies; `false` for host-only |
+| `serverCookie` | `false` | Your server sets `mn_anonymous_id`; the SDK only reads it. See [Server-set anonymous ID cookie](#server-set-anonymous-id-cookie). Snippet: `data-server-cookie="true"` |
 | `autoPageviews` | `true` | Initial pageview, SPA navigation (`history.pushState` / `replaceState`), back and forward (`popstate`) and `manalens:navigate`; see [Pageviews](#pageviews). Snippet: `data-auto-pageviews="false"` |
 | `storeClicks` | `true` | Send `store_click` when a visitor clicks a link to a Steam store page; see [Store clicks](#store-clicks). `false` sends none. Snippet: `data-store-clicks="false"` |
 | `batchSize` | `30` | Events per request (the collector takes at most 50) |
@@ -428,7 +503,7 @@ another `store` value.
 Call `identify()` after login. No wallet is needed. Use a stable ID from your
 app; email is an optional trait, not the identity key. `identify()` queues an
 `identify` event with `user_id` and `traits` and flushes it. Like Formo's
-`user-id` key, the user ID is stored in a first-party browser-session cookie
+`user-id` key, the user ID is stored (`mn_user_id`) in a first-party browser-session cookie
 and is restored on later page loads, so later events carry `user_id`. Events
 sent before `identify()` share the same `anonymous_id`, so the collector can
 link them to the user.
@@ -671,7 +746,7 @@ them:
   most), with no second clock. Each start is a new session. While the page is
   visible and focused, the flush timer keeps the open session alive, as the
   game SDKs do while the game has focus.
-- **First open** is kept in the SDK storage (key `first-open`). A player who
+- **First open** is kept in the SDK storage (key `mn_<hash>_first_open`). A player who
   has the `first_open_at` key of the earlier hand-written setup snippet is not
   counted as new.
 - **Consent mode:** `game_open` and the sessions wait for `setConsent(true)`;
@@ -679,7 +754,7 @@ them:
   first open. `reset()` sends `session_end` with the old identity; the next
   event starts a new session.
 - **Crashes:** while a game session is open, each tab keeps an entry in
-  localStorage (key `game-state`): its session ID, whether the page is visible
+  localStorage (key `mn_<hash>_game_state`): its session ID, whether the page is visible
   and has focus, and the time. It writes the entry every 5 seconds and on
   `focus`, `blur` and visibility changes. `pagehide` (a close, a reload or a
   navigation), `shutdown()`, `destroy()` and `reset()` remove it, so a normal
@@ -826,6 +901,7 @@ console logs. Add the `data-app-*` attributes for a browser game (see above).
 | `data-endpoint` | `endpoint` (default `https://events.manalens.dev`) |
 | `data-api-endpoint` | `apiEndpoint` |
 | `data-cross-subdomain="false"` | `crossSubdomainCookies: false` |
+| `data-server-cookie="true"` | `serverCookie: true` |
 | `data-require-consent="true"` | `requireConsent: true` |
 | `data-auto-pageviews="false"` | `autoPageviews: false` |
 | `data-store-clicks="false"` | `storeClicks: false` |
