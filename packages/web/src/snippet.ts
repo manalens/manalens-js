@@ -14,7 +14,7 @@ if (typeof document !== 'undefined') {
     window.manalens = new Analytics({
       publishableKey,
       endpoint,
-      // data-api-endpoint: the API base URL of link(), when it is not the endpoint with events. changed to api.
+      // data-api-endpoint: the base URL of link(), when it is not the endpoint.
       ...(script?.dataset.apiEndpoint ? { apiEndpoint: script.dataset.apiEndpoint } : {}),
       crossSubdomainCookies: script?.dataset.crossSubdomain !== 'false',
       requireConsent: script?.dataset.requireConsent === 'true',

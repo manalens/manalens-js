@@ -68,10 +68,11 @@ export interface AnalyticsOptions {
   publishableKey: string;
   endpoint: string;
   /**
-   * The Manalens API base URL for link(). Default: the endpoint with an
-   * `events.` host changed to `api.` (`https://events.manalens.dev` gives
-   * `https://api.manalens.dev`); any other endpoint (a proxy or a local
-   * collector) is used as it is.
+   * The base URL for link(). Default: the endpoint
+   * (`https://events.manalens.dev` takes `POST /v0/link` too). Set it when
+   * the endpoint is a reverse proxy: send the link to
+   * `https://events.manalens.dev`, so the link limit per IP address counts
+   * players, not your proxy.
    */
   apiEndpoint?: string;
   /**

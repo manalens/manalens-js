@@ -1784,7 +1784,7 @@ test('traits(): on an excluded page they are held and sent on the next allowed p
 });
 
 const linkTicket = '140000000a0b0c0d0e0f101112131415161718191a1b1c1d';
-test('link(): posts the Steam ticket and the anonymous ID to the API host (P-2815)', async t => {
+test('link(): posts the Steam ticket and the anonymous ID to the endpoint host (P-2815, P-2979)', async t => {
   browser('https://example.com/');
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push({ url, init }); return { ...response(200), text: async () => '{"linked":true,"provider":"steam"}' }; });
@@ -1793,12 +1793,12 @@ test('link(): posts the Steam ticket and the anonymous ID to the API host (P-281
     const result = await sdk.link({ provider: 'steam', ticket: linkTicket });
     assert.deepEqual(result, { linked: true, status: 200 });
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, 'https://api.manalens.dev/v0/link');
+    assert.equal(calls[0].url, 'https://events.manalens.dev/v0/link', 'one host for the CSP');
     assert.equal(calls[0].init.method, 'POST');
     assert.equal(calls[0].init.credentials, 'omit');
     assert.equal(calls[0].init.headers['x-publishable-key'], 'mana_pk_link');
     assert.deepEqual(JSON.parse(calls[0].init.body), { provider: 'steam', ticket: linkTicket, anonymous_id: sdk.getAnonymousId() });
-    // A proxy or a local collector serves both paths; apiEndpoint wins.
+    // Any endpoint is used as it is; apiEndpoint wins.
     for (const [options, url] of [[{ endpoint: 'http://localhost:3001/' }, 'http://localhost:3001/v0/link'], [{ endpoint: 'https://events.manalens.dev', apiEndpoint: 'https://example.com/mana/' }, 'https://example.com/mana/v0/link']]) {
       const other = make({ publishableKey: 'mana_pk_link', ...options });
       await other.link({ provider: 'steam', ticket: linkTicket });

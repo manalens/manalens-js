@@ -39,17 +39,12 @@ export const PROTECTED_TRAITS: readonly string[] = ['email', 'itch_user_id', 'st
 const STEAM_TICKET = /^(?:[0-9a-fA-F]{2}){16,2048}$/;
 
 /**
- * The API base URL of link(): the apiEndpoint option, or the endpoint with an
- * `events.` host changed to `api.`. Other endpoints (a proxy, a local
- * collector) serve both paths, so they are used as they are.
+ * The base URL of link(): the apiEndpoint option, or the endpoint. The
+ * Manalens ingest host (events.manalens.dev) passes POST /v0/link to the API
+ * (Manalens P-2979), so a page needs one Manalens host in its CSP.
  */
 function resolveApiEndpoint(options: Pick<AnalyticsOptions, 'endpoint' | 'apiEndpoint'>): string {
-  if (options.apiEndpoint) return options.apiEndpoint.replace(/\/$/, '');
-  try {
-    const url = new URL(options.endpoint);
-    if (url.hostname.startsWith('events.')) url.hostname = `api.${url.hostname.slice('events.'.length)}`;
-    return url.toString().replace(/\/$/, '');
-  } catch { return options.endpoint.replace(/\/$/, ''); }
+  return (options.apiEndpoint || options.endpoint).replace(/\/$/, '');
 }
 
 /** The publishable key. Any value without the `mana_pk_` prefix is an error. */
