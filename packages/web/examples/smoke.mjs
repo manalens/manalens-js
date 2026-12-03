@@ -291,6 +291,57 @@ test('serverCookie: without the server cookie (a static page) the SDK creates an
   } finally { sdk.destroy(); }
 });
 
+test('serverCookie: another instance without the option cannot turn it off', async t => {
+  const jar = cookieJar();
+  browser('https://play.mixed.com/', { jar });
+  const serverId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  jar.set(`mn_anonymous_id=${serverId}; path=/; max-age=31536000`);
+  t.mock.method(globalThis, 'fetch', collector([]));
+  const sdk = new Analytics({ publishableKey: 'mana_pk_server', endpoint: 'https://collector.example', flushIntervalMs: 60000, serverCookie: true });
+  const other = new Analytics({ publishableKey: 'mana_pk_other', endpoint: 'https://collector.example', flushIntervalMs: 60000, disabled: true });
+  try {
+    jar.writes.length = 0;
+    assert.equal(sdk.getAnonymousId(), serverId);
+    sdk.track('after_other_instance');
+    assert.deepEqual(jar.writes.filter(raw => raw.startsWith('mn_anonymous_id=')), [], 'still never written from JavaScript');
+    assert.equal(jar.find('mn_anonymous_id')[0].hostOnly, true);
+  } finally { sdk.destroy(); other.destroy(); }
+});
+
+test('serverCookie: reset() deletes a cookie the server set on an intermediate domain', async t => {
+  const jar = cookieJar();
+  browser('https://play.team.middle.com/', { jar });
+  const serverId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  jar.set(`mn_anonymous_id=${serverId}; path=/; domain=.team.middle.com; max-age=31536000`);
+  t.mock.method(globalThis, 'fetch', collector([]));
+  const sdk = new Analytics({ publishableKey: 'mana_pk_server', endpoint: 'https://collector.example', flushIntervalMs: 60000, serverCookie: true });
+  try {
+    assert.equal(sdk.getAnonymousId(), serverId);
+    sdk.reset();
+    assert.equal(jar.read('mn_anonymous_id'), undefined, 'team.middle.com cookie deleted');
+    assert.notEqual(sdk.getAnonymousId(), serverId);
+  } finally { sdk.destroy(); }
+});
+
+test('shared opt-out (P-3025): optOut() of one instance stops another running instance on the same domain', async t => {
+  const jar = cookieJar();
+  browser('https://play.shared-optout.com/', { jar });
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  const a = new Analytics({ publishableKey: 'mana_pk_a', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false });
+  const b = new Analytics({ publishableKey: 'mana_pk_b', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false });
+  try {
+    b.track('before'); await b.flush();
+    const before = eventsOf(sent).length;
+    assert.ok(before > 0);
+    a.optOut();
+    b.identify('player-9'); b.track('after'); await b.flush();
+    assert.equal(eventsOf(sent).length, before, 'b sends nothing after a opted out');
+    assert.equal(b.isOptedOut(), true);
+    assert.equal(b.getAnonymousId(), undefined);
+    assert.equal(jar.read('mn_anonymous_id'), undefined, 'b does not create the ID again');
+  } finally { a.destroy(); b.destroy(); }
+});
+
 test('snippet data-server-cookie="true" turns on serverCookie', async () => {
   const { window, document, jar } = browser('https://snippet-server.com/');
   const serverId = '0f8fad5b-d9cb-469f-a165-70867728950e';

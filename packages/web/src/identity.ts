@@ -57,14 +57,10 @@ function persist(key: string, value: string, maxAge: number, crossSubdomain: boo
  * ID cookie in a `Set-Cookie` header. Safari caps a cookie that JavaScript
  * writes at 7 days, but not one from the site's own server, so the SDK then
  * only reads it: rewriting it from JavaScript would make it a capped cookie
- * again. Set by the SDK instance (like the installed-app cookie switch).
+ * again. Each SDK instance passes its own setting, so another instance on the
+ * page cannot turn it off. `onMissing` runs when the cookie is not there.
  */
-let serverCookie: { onMissing?: () => void } | undefined;
-
-/** Turn the server-set anonymous ID cookie on or off. `onMissing` runs when the cookie is not there. */
-export function useServerCookie(on: boolean, onMissing?: () => void): void {
-  serverCookie = on ? { onMissing } : undefined;
-}
+export interface ServerCookie { onMissing?: () => void }
 
 /**
  * Read the anonymous ID (cookie, then localStorage, then memory) or create
@@ -72,7 +68,7 @@ export function useServerCookie(on: boolean, onMissing?: () => void): void {
  * without any write; without it (a static page, the first request) the ID is
  * created and stored as without the option.
  */
-export function generateAnonymousId(key: string, crossSubdomain: boolean): string {
+export function generateAnonymousId(key: string, crossSubdomain: boolean, serverCookie?: ServerCookie): string {
   if (serverCookie) {
     const fromServer = validId(getCookie(key));
     if (fromServer) return fromServer;

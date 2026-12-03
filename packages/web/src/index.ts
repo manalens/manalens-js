@@ -1,7 +1,7 @@
 import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
 import { DeviceSystem } from './device';
-import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, useServerCookie, readSessionId, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
+import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, readSessionId, type ServerCookie, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
 import { IDENTITY_KEYS, isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
 import { BREADCRUMBS, cleanFile, cleanMessage, ErrorLimiter, errorProperties, firstFrame, type ErrorInput, type TrackErrorOptions } from './errors';
 import { HANG_THRESHOLD_MS, HangWatchdog, hangPlace, MAX_HANG_THRESHOLD_MS, MIN_HANG_THRESHOLD_MS, type Hang } from './hang';
@@ -156,6 +156,8 @@ export class Analytics {
   /** Bumped by optOut(); batches in flight across an opt-out are never re-sent. */
   private optOutGeneration = 0;
   private optedOut = false;
+  /** The `serverCookie` option of this instance (P-3026). */
+  private serverCookie?: ServerCookie;
   private timezoneExcluded = false;
   private userId?: string;
   /** Explicit setConsent() value; undefined means "use requireConsent". */
@@ -313,11 +315,11 @@ export class Analytics {
     // The queue's localStorage key is also the name of its IndexedDB database.
     if (persistQueue === true && this.app) this.persist = new PersistentQueue(this.keys.queue);
     let loggedNoServerCookie = false;
-    useServerCookie(options.serverCookie === true, () => {
+    if (options.serverCookie === true) this.serverCookie = { onMissing: () => {
       if (loggedNoServerCookie) return;
       loggedNoServerCookie = true;
       this.logger.log('debug', 'serverCookie: no mn_anonymous_id cookie from the server, so the SDK sets it from JavaScript');
-    });
+    } };
     const hangThresholdMs = resolveHangThreshold(options.hangThresholdMs);
     if (this.game && hangThresholdMs > 0) this.hangWatchdog = new HangWatchdog(hangThresholdMs, hang => { try { this.recordHang(hang); } catch { /* Never throw from the watchdog. */ } });
     this.start();
@@ -501,7 +503,7 @@ export class Analytics {
     if (!this.active()) return { linked: false, status: 0, code: 'DISABLED' };
     if (!this.identityAllowed()) return { linked: false, status: 0, code: 'CONSENT_REQUIRED' };
     if (this.pageExcluded()) return { linked: false, status: 0, code: 'EXCLUDED' };
-    const body = JSON.stringify({ provider: 'steam', ticket: request.ticket, anonymous_id: generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies) });
+    const body = JSON.stringify({ provider: 'steam', ticket: request.ticket, anonymous_id: generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie) });
     const url = `${resolveApiEndpoint(this.options)}/v0/link`;
     // Identity at the first send: a retry goes out only when nothing changed during the wait.
     const generation = this.identityGeneration;
@@ -620,15 +622,15 @@ export class Analytics {
     this.deferredTraits = undefined;
     if (typeof window === 'undefined' || this.options.disabled) return;
     writeOptOut(this.keys.optOut, false, this.options.crossSubdomainCookies);
-    if (this.identityAllowed() && !this.timezoneExcluded && !this.pageExcluded()) generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies);
+    if (this.identityAllowed() && !this.timezoneExcluded && !this.pageExcluded()) generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie);
     this.restorePersisted();
     this.startGame();
   }
 
-  isOptedOut(): boolean { return this.optedOut; }
+  isOptedOut(): boolean { this.followSharedOptOut(); return this.optedOut; }
   getUserId(): string | undefined { return this.userId; }
   getAnonymousId(): string | undefined {
-    return this.active() && this.identityAllowed() && !this.pageExcluded() ? generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies) : undefined;
+    return this.active() && this.identityAllowed() && !this.pageExcluded() ? generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie) : undefined;
   }
   /**
    * The session ID of the next event, or undefined when the SDK sends no
@@ -712,12 +714,30 @@ export class Analytics {
   private loadIdentity(): void {
     if (this.optedOut || this.timezoneExcluded || this.pageExcluded()) return;
     // Create the persistent ID on first load, before any event is queued.
-    generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies);
+    generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie);
     this.userId ||= readUserId(this.keys.userId);
   }
 
   private active(): boolean {
-    return !this.stopped && !this.options.disabled && !this.optedOut && !this.timezoneExcluded && typeof window !== 'undefined';
+    return !this.stopped && !this.options.disabled && !this.optedOut && !this.timezoneExcluded && typeof window !== 'undefined' && !this.followSharedOptOut();
+  }
+
+  /**
+   * The opt-out cookie is shared by every project on the domain (P-3025), so
+   * an optOut() of another SDK instance (another project on this page, or
+   * another tab) stops this one too, before it sends or stores an ID. Returns
+   * true when it found that opt-out. optIn() of another instance does not
+   * resume this one: a reload does.
+   */
+  private followSharedOptOut(): boolean {
+    if (this.optedOut || this.options.disabled || typeof window === 'undefined' || !readOptOut(this.keys.optOut)) return false;
+    this.identityGeneration++;
+    this.optOutGeneration++;
+    this.pending = [];
+    this.cancelPendingPage();
+    this.optedOut = true;
+    this.logger.log('info', 'Opted out by another Manalens instance on this domain');
+    return true;
   }
 
   /** The current host or path is in tracking.excludeHosts / excludePaths. Checked per event. */
@@ -786,7 +806,7 @@ export class Analytics {
   /** The identity of a new event. In game mode, a new session ID first ends the old game session and starts a new one. */
   private identity(now: number): Pick<AnalyticsEvent, 'anonymous_id' | 'session_id' | 'user_id'> {
     const cross = this.options.crossSubdomainCookies;
-    const anonymousId = generateAnonymousId(this.keys.anonymousId, cross);
+    const anonymousId = generateAnonymousId(this.keys.anonymousId, cross, this.serverCookie);
     const session = touchSession(this.keys.sessionId, cross, now);
     const ids = { anonymous_id: anonymousId, session_id: session.id, ...(this.userId ? { user_id: this.userId } : {}) };
     if (this.game && this.gameOpened) {
@@ -837,7 +857,7 @@ export class Analytics {
   }
 
   /** Ends the open game session with `session_end` (`duration_s`, and `errors_dropped` when errors were dropped). */
-  private endGameSession(at: number, anonymousId = generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies)): void {
+  private endGameSession(at: number, anonymousId = generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie)): void {
     const session = this.gameSession;
     if (!session) return;
     this.gameSession = undefined;
@@ -936,7 +956,7 @@ export class Analytics {
     this.tabId ??= randomId();
     const entry: TabEntry = {
       session_id: session.id,
-      anonymous_id: generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies),
+      anonymous_id: generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie),
       ...(this.userId ? { user_id: this.userId } : {}),
       at: now,
       focused: this.pageFocused(),
@@ -976,7 +996,7 @@ export class Analytics {
   /** `game_crash` in the session that crashed, at its last saved time, as the game SDKs send it. */
   private sendCrash(entry: TabEntry): void {
     // Only for the identity of that session: after reset() or a new identity, the old crash is dropped.
-    if (entry.anonymous_id !== generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies)) { this.logger.log('debug', 'game_crash of another identity dropped'); return; }
+    if (entry.anonymous_id !== generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie)) { this.logger.log('debug', 'game_crash of another identity dropped'); return; }
     const properties: AnalyticsEvent['properties'] = { previous_session_id: entry.session_id };
     if (entry.build) properties.previous_build = entry.build;
     if (entry.app_version) properties.previous_app_version = entry.app_version;

@@ -137,7 +137,12 @@ export function removeCookie(key: string): void {
   const name = encodeURIComponent(key);
   writeCookieJar(`${name}=; path=/; expires=${EXPIRED}`);
   const apex = getApexDomain();
-  if (apex) writeCookieJar(`${name}=; path=/; domain=.${apex}; expires=${EXPIRED}`);
+  if (!apex || typeof location === 'undefined') return;
+  // Every domain from the host up to the apex: a server can set the cookie on
+  // an intermediate domain (`team.example.com` for `play.team.example.com`).
+  const parts = location.hostname.split('.');
+  const apexLength = apex.split('.').length;
+  for (let i = parts.length; i >= apexLength; i--) writeCookieJar(`${name}=; path=/; domain=.${parts.slice(-i).join('.')}; expires=${EXPIRED}`);
 }
 
 function localStore(): Storage | undefined {
