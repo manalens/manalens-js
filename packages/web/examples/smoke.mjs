@@ -199,11 +199,46 @@ for (const [attr, apex] of [[undefined, true], ['true', true], ['false', false]]
   document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', ...(attr ? { crossSubdomain: attr } : {}) } };
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async () => ({ ok: true }) });
-  const [cookie] = jar.find('mana_').filter(c => c.name.endsWith('_anonymous-id'));
+  const [cookie] = jar.find('mn_').filter(c => c.name.endsWith('_anonymous_id'));
   assert.equal(cookie.domain, apex ? 'snippet.com' : 'play.snippet.com'); assert.equal(cookie.hostOnly, !apex);
-  // P-2886: the name is a stable contract: mana_<FNV-1a 32-bit hash of the publishable key>_anonymous-id (sdkCookieName in @manalens/node).
-  assert.equal(cookie.name, 'mana_14af5d1c_anonymous-id');
+  // P-3025: a fixed name without a hash of the publishable key (SDK_COOKIES in @manalens/node).
+  assert.equal(cookie.name, 'mn_anonymous_id');
   window.manalens.destroy();
+});
+
+test('storage names (P-3025): fixed identity cookies shared by every project; per-project local state keeps the key hash', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://play.names.com/', { jar, local });
+  t.mock.method(globalThis, 'fetch', collector([]));
+  const first = new Analytics({ publishableKey: 'mana_pk_first', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, app: { platform: 'web' }, game: true });
+  first.identify('player-1');
+  first.optOut(); first.optIn(); first.identify('player-1');
+  await first.flush();
+  const names = [...new Set(jar.find('').map(c => c.name))].sort();
+  assert.deepEqual(names, ['mn_anonymous_id', 'mn_session_id', 'mn_user_id'], 'no hash in an identity cookie');
+  assert.ok(jar.writes.some(raw => raw.startsWith('__mn_domain_probe=probe')), 'the domain probe cookie');
+  const localKeys = [...local.stored.keys()].sort();
+  for (const key of localKeys) assert.match(key, /^mn_[0-9a-f]{8}_(first_open|game_state|queue)$/, key);
+  assert.ok(localKeys.some(key => key.endsWith('_first_open')));
+  const id = first.getAnonymousId(); const session = first.getSessionId();
+  first.optOut();
+  assert.equal(jar.read('mn_opt_out'), 'true'); assert.equal(local.stored.get('mn_opt_out'), 'true');
+  first.optIn();
+  const rotated = first.getAnonymousId();
+  first.destroy();
+  // A rotated (or second) publishable key: the same identity cookies, its own local state.
+  const second = new Analytics({ publishableKey: 'mana_pk_second', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, app: { platform: 'web' }, game: true });
+  try {
+    assert.equal(second.getAnonymousId(), rotated, 'the visitor is kept');
+    assert.notEqual(rotated, id, 'optOut() and optIn() made a new ID');
+    assert.match(session, uuid);
+    const firstOpenKeys = [...local.stored.keys()].filter(key => key.endsWith('_first_open'));
+    assert.equal(firstOpenKeys.length, 2, 'one first open per project');
+    second.optOut();
+    const fresh = new Analytics({ publishableKey: 'mana_pk_first', endpoint: 'https://collector.example', flushIntervalMs: 60000, disabled: false });
+    assert.equal(fresh.isOptedOut(), true, 'the opt-out of one project holds for every project on the domain');
+    fresh.destroy();
+  } finally { second.destroy(); }
 });
 
 test('route changes create new pageviews and failed batches retry in memory', async () => {
@@ -253,9 +288,9 @@ test('identify works without a wallet, persists user_id, and reset clears identi
     assert.equal(identify.anonymous_id, before.anonymous_id);
     assert.equal(after.user_id, 'user_123');
     assert.equal(after.traits, undefined);
-    const userCookie = jar.find('mana_').find(c => c.name.endsWith('_user-id'));
+    const userCookie = jar.find('mn_').find(c => c.name.endsWith('_user_id'));
     assert.equal(decodeURIComponent(userCookie.value), 'user_123');
-    assert.equal(userCookie.expires, Infinity, 'user-id is a browser-session cookie, like Formo');
+    assert.equal(userCookie.expires, Infinity, 'mn_user_id is a browser-session cookie, like Formo');
 
     // A reload in the same browser session restores user_id from the cookie.
     sdk.destroy();
@@ -263,7 +298,7 @@ test('identify works without a wallet, persists user_id, and reset clears identi
     assert.equal(reloaded.getUserId(), 'user_123');
     reloaded.reset();
     assert.equal(reloaded.getUserId(), undefined);
-    assert.equal(jar.find('mana_').find(c => c.name.endsWith('_user-id')), undefined);
+    assert.equal(jar.find('mn_').find(c => c.name.endsWith('_user_id')), undefined);
     reloaded.track('signed_out');
     await reloaded.flush();
     const last = eventsOf(sent).at(-1);
@@ -419,12 +454,12 @@ test('UTC midnight drops carried campaign context',async t=>{
 const make = (options = {}) => new Analytics({ endpoint: 'https://collector.example', autoPageviews: false, flushIntervalMs: 60000, publishableKey: 'mana_pk_identity', ...options });
 async function firstEvent(sdk, sent) { sdk.track('probe'); await sdk.flush(); return eventsOf(sent).at(-1); }
 
-test('anonymous ID is created on first load, stored in a one-year cookie, survives reloads and is publishable-key scoped', async t => {
+test('anonymous ID is created on first load, stored in a one-year cookie, survives reloads and a new publishable key', async t => {
   const jar = cookieJar(); const local = memoryStorage(); const sent = [];
   t.mock.method(globalThis, 'fetch', collector(sent));
   browser('https://example.com/', { jar, local });
   let sdk = make();
-  const cookie = jar.find('mana_').find(c => c.name.endsWith('_anonymous-id'));
+  const cookie = jar.find('mn_').find(c => c.name.endsWith('_anonymous_id'));
   assert.match(decodeURIComponent(cookie.value), uuid, 'created before any event');
   assert.equal(cookie.hostOnly, false, 'apex-scoped by default, like Formo'); assert.equal(cookie.domain, 'example.com');
   assert.ok(cookie.expires > Date.now() + 364 * 86400000);
@@ -435,7 +470,8 @@ test('anonymous ID is created on first load, stored in a one-year cookie, surviv
   sdk.destroy();
   browser('https://example.com/other', { jar, local });
   sdk = make(); assert.equal((await firstEvent(sdk, sent)).anonymous_id, first); sdk.destroy();
-  sdk = make({ publishableKey: 'mana_pk_other_site' }); assert.notEqual((await firstEvent(sdk, sent)).anonymous_id, first); sdk.destroy();
+  // P-3025: the cookie name has no hash of the publishable key, so a key rotation keeps the visitor.
+  sdk = make({ publishableKey: 'mana_pk_rotated' }); assert.equal((await firstEvent(sdk, sent)).anonymous_id, first); sdk.destroy();
 });
 
 test('by default one anonymous ID is shared between example.com and play.example.com', async t => {
@@ -444,7 +480,7 @@ test('by default one anonymous ID is shared between example.com and play.example
   browser('https://play.shared.com/', { jar });
   let sdk = make({ publishableKey: 'mana_pk_cross' });
   const play = (await firstEvent(sdk, sent)).anonymous_id; sdk.destroy();
-  const cookie = jar.find('mana_').find(c => c.name.endsWith('_anonymous-id'));
+  const cookie = jar.find('mn_').find(c => c.name.endsWith('_anonymous_id'));
   assert.equal(cookie.domain, 'shared.com'); assert.equal(cookie.hostOnly, false);
   browser('https://shared.com/', { jar });
   sdk = make({ publishableKey: 'mana_pk_cross' });
@@ -466,7 +502,7 @@ test('an existing host-only cookie migrates to the apex domain under the default
   browser('https://app.migrate.com/', { jar });
   let sdk = make({ publishableKey: 'mana_pk_migrate', crossSubdomainCookies: false }); const legacy = (await firstEvent(sdk, sent)).anonymous_id; sdk.destroy();
   sdk = make({ publishableKey: 'mana_pk_migrate' }); assert.equal((await firstEvent(sdk, sent)).anonymous_id, legacy); sdk.destroy();
-  const cookies = jar.find('mana_').filter(c => c.name.endsWith('_anonymous-id'));
+  const cookies = jar.find('mn_').filter(c => c.name.endsWith('_anonymous_id'));
   assert.equal(cookies.length, 1); assert.equal(cookies[0].domain, 'migrate.com');
 });
 
@@ -494,7 +530,7 @@ test('a localStorage ID is adopted into the cookie and the fallback copy is remo
   let sdk = make({ publishableKey: 'mana_pk_adopt' }); const id = (await firstEvent(sdk, sent)).anonymous_id; sdk.destroy();
   const { jar } = browser('https://adopt.test/', { local });
   sdk = make({ publishableKey: 'mana_pk_adopt' }); assert.equal((await firstEvent(sdk, sent)).anonymous_id, id); sdk.destroy();
-  assert.equal(decodeURIComponent(jar.find('mana_').find(c => c.name.endsWith('_anonymous-id')).value), id);
+  assert.equal(decodeURIComponent(jar.find('mn_').find(c => c.name.endsWith('_anonymous_id')).value), id);
   assert.ok(![...local.stored.values()].includes(id));
 });
 
@@ -525,7 +561,7 @@ test('optOut drops queued events, clears identity, persists across reloads, and 
   assert.equal(sdk.isOptedOut(), true); assert.equal(sdk.getUserId(), undefined); assert.equal(sdk.getAnonymousId(), undefined);
   sdk.track('ignored'); await sdk.identify('user_2'); await sdk.flush();
   assert.equal(sent.length, count);
-  assert.deepEqual(jar.find('mana_').filter(c => !c.name.endsWith('_opt-out')), []);
+  assert.deepEqual(jar.find('mn_').filter(c => !c.name.endsWith('_opt_out')), []);
   sdk.destroy();
   sdk = make({ publishableKey: 'mana_pk_optout' }); assert.equal(sdk.isOptedOut(), true); sdk.track('still_ignored'); await sdk.flush(); assert.equal(sent.length, count);
   sdk.optIn(); const after = await firstEvent(sdk, sent);
@@ -549,7 +585,7 @@ test('requireConsent: no storage and no identity fields until setConsent(true)',
     const identify = events.find(event => event.type === 'identify'); const after = events.at(-1);
     assert.equal(identify.user_id, 'user_c'); assert.deepEqual(identify.traits, { plan: 'pro' });
     assert.match(after.anonymous_id, uuid); assert.match(after.session_id, uuid); assert.equal(after.user_id, 'user_c');
-    assert.ok(jar.find('mana_').some(c => c.name.endsWith('_anonymous-id')));
+    assert.ok(jar.find('mn_').some(c => c.name.endsWith('_anonymous_id')));
   } finally { sdk.destroy(); }
 });
 
@@ -562,7 +598,7 @@ test('setConsent(false) clears identity storage and strips identity from queued 
     await sdk.identify('user_w', { plan: 'pro' });
     sdk.track('queued');
     sdk.setConsent(false);
-    assert.deepEqual(jar.find('mana_'), []); assert.equal(local.stored.size, 0); assert.equal(sdk.getUserId(), undefined);
+    assert.deepEqual(jar.find('mn_'), []); assert.equal(local.stored.size, 0); assert.equal(sdk.getUserId(), undefined);
     const writes = jar.writes.length;
     sdk.track('later'); await sdk.flush();
     const [queued, later] = eventsOf(sent).slice(-2);
@@ -634,15 +670,15 @@ test('consent mode before consent: reset() deletes stored identity and optOut() 
   const own = options => { const instance = make(options); instances.push(instance); return instance; };
   browser('https://play.delete.com/', { jar, local });
   let sdk = own({ publishableKey: 'mana_pk_delete' }); await sdk.identify('user_d'); sdk.destroy();
-  local.setItem([...jar.store.values()].find(c => c.name.endsWith('_anonymous-id')).name, 'stale-copy');
-  assert.ok(jar.find('mana_').length >= 3);
+  local.setItem([...jar.store.values()].find(c => c.name.endsWith('_anonymous_id')).name, 'stale-copy');
+  assert.ok(jar.find('mn_').length >= 3);
 
   sdk = own({ publishableKey: 'mana_pk_delete', requireConsent: true });
   sdk.reset();
-  assert.deepEqual(jar.find('mana_'), [], 'apex and host cookies cleared without consent');
+  assert.deepEqual(jar.find('mn_'), [], 'apex and host cookies cleared without consent');
   assert.equal(local.stored.size, 0, 'localStorage cleared without consent');
   sdk.optOut(); sdk.destroy();
-  assert.ok(jar.find('mana_').some(c => c.name.endsWith('_opt-out')));
+  assert.ok(jar.find('mn_').some(c => c.name.endsWith('_opt_out')));
 
   sdk = own({ publishableKey: 'mana_pk_delete', requireConsent: true });
   const before = sent.length; sdk.track('ignored'); await sdk.flush();
@@ -771,7 +807,7 @@ test('a session stored by a pre-release SDK build (no start time) is not continu
   let sdk = make({ publishableKey: 'mana_pk_session_old' });
   try {
     const before = await firstEvent(sdk, sent);
-    const cookie = jar.find('mana_').find(c => c.name.endsWith('_session-id'));
+    const cookie = jar.find('mn_').find(c => c.name.endsWith('_session_id'));
     assert.match(cookie.value, /^[a-f0-9-]{36}\.\d+\.\d+$/, 'stored as <uuid>.<last activity>.<start>');
     sdk.destroy();
     // The old format, one minute old: valid for the pre-release format, and without a start time.
@@ -1136,12 +1172,12 @@ test('tracking.excludeTimezones: no events, no storage, and an existing identity
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
   const first = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
   first.destroy();
-  assert.ok(jar.find('mana_').some(cookie => cookie.name.endsWith('_anonymous-id')), 'identity from an earlier visit');
+  assert.ok(jar.find('mn_').some(cookie => cookie.name.endsWith('_anonymous_id')), 'identity from an earlier visit');
   const sdk = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', flushIntervalMs: 60000, tracking: { excludeTimezones: ['Mars/Olympus', zone.toUpperCase()] } });
   try {
     sdk.track('x'); await sdk.identify('u'); sdk.optIn(); await sdk.flush();
     assert.equal(sent.length, 0);
-    assert.equal(jar.find('mana_').some(cookie => cookie.name.endsWith('_anonymous-id')), false, 'existing identity deleted');
+    assert.equal(jar.find('mn_').some(cookie => cookie.name.endsWith('_anonymous_id')), false, 'existing identity deleted');
     assert.equal(sdk.getAnonymousId(), undefined);
   } finally { sdk.destroy(); }
   // Another timezone in the list does not exclude this visitor.
@@ -1194,7 +1230,7 @@ test('consent on an excluded page holds the identify until an allowed page', asy
   try {
     await sdk.identify('user-7', { plan: 'team' });
     sdk.setConsent(true);
-    assert.equal(jar.find('mana_').some(cookie => cookie.name.endsWith('_user-id')), false, 'no user cookie on the excluded page');
+    assert.equal(jar.find('mn_').some(cookie => cookie.name.endsWith('_user_id')), false, 'no user cookie on the excluded page');
     globalThis.location = new URL('https://example.com/home'); window.dispatchEvent(new Event('manalens:navigate'));
     await sdk.flush();
     const events = eventsOf(sent);
@@ -1219,8 +1255,8 @@ test('identify() while opted out is a no-op, and optIn() starts without a user I
 });
 
 const gameId = '22222222-2222-4222-8222-222222222222';
-test('game handoff: mana_handoff leaves the address bar and one identity_handoff event joins the game ID', async t => {
-  browser(`https://example.com/wiki?tab=boss&mana_handoff=${gameId.toUpperCase()}.1794784346#drops`);
+test('game handoff: mn_handoff leaves the address bar and one identity_handoff event joins the game ID', async t => {
+  browser(`https://example.com/wiki?tab=boss&mn_handoff=${gameId.toUpperCase()}.1794784346#drops`);
   const history = fakeHistory(); globalThis.history = history;
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
   const sdk = new Analytics({ publishableKey: 'mana_pk_handoff', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
@@ -1233,7 +1269,7 @@ test('game handoff: mana_handoff leaves the address bar and one identity_handoff
     assert.equal(handoff.length, 1);
     assert.deepEqual(handoff[0].properties, { source_anonymous_id: gameId, handoff_at: 1794784346 });
     assert.equal(handoff[0].anonymous_id, sdk.getAnonymousId());
-    assert.ok(events.every(event => !JSON.stringify(event).includes('mana_pk_hid')), 'no event carries the parameter');
+    assert.ok(events.every(event => !JSON.stringify(event).includes('mn_handoff')), 'no event carries the parameter');
     // A reload (same page, no parameter) sends no second handoff.
     const again = new Analytics({ publishableKey: 'mana_pk_handoff', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
     await again.flush(); again.destroy();
@@ -1242,7 +1278,7 @@ test('game handoff: mana_handoff leaves the address bar and one identity_handoff
 });
 
 test('game handoff: waits for consent, and is dropped by setConsent(false), opt-out or a malformed value', async t => {
-  browser(`https://consent.com/?mana_handoff=${gameId}.1794784346`);
+  browser(`https://consent.com/?mn_handoff=${gameId}.1794784346`);
   globalThis.history = fakeHistory();
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
   let sdk = make({ publishableKey: 'mana_pk_handoff_consent', requireConsent: true });
@@ -1257,20 +1293,20 @@ test('game handoff: waits for consent, and is dropped by setConsent(false), opt-
     sdk.destroy();
 
     sent.length = 0;
-    browser(`https://withdraw.com/?mana_handoff=${gameId}.1794784346`); globalThis.history = fakeHistory();
+    browser(`https://withdraw.com/?mn_handoff=${gameId}.1794784346`); globalThis.history = fakeHistory();
     sdk = make({ publishableKey: 'mana_pk_handoff_withdraw', requireConsent: true });
     sdk.setConsent(false); sdk.setConsent(true); await sdk.flush();
     assert.equal(eventsOf(sent).some(event => event.event === 'identity_handoff'), false, 'withdrawn consent drops the handoff');
     sdk.destroy();
 
-    browser(`https://optout.com/?mana_handoff=${gameId}.1794784346`); globalThis.history = fakeHistory();
+    browser(`https://optout.com/?mn_handoff=${gameId}.1794784346`); globalThis.history = fakeHistory();
     sdk = make({ publishableKey: 'mana_pk_handoff_optout', requireConsent: true });
     sdk.optOut(); sdk.optIn(); sdk.setConsent(true); await sdk.flush();
     assert.equal(eventsOf(sent).some(event => event.event === 'identity_handoff'), false, 'opt-out drops the handoff');
     sdk.destroy();
 
     for (const value of ['not-an-id', `${gameId}`, `${gameId}.abc`]) {
-      browser(`https://bad.com/?mana_handoff=${encodeURIComponent(value)}&q=1`); globalThis.history = fakeHistory();
+      browser(`https://bad.com/?mn_handoff=${encodeURIComponent(value)}&q=1`); globalThis.history = fakeHistory();
       sdk = make({ publishableKey: 'mana_pk_handoff_bad' });
       await sdk.flush();
       assert.equal(globalThis.location.search, '?q=1', value);
@@ -1288,7 +1324,7 @@ test('game handoff: an own ID is ignored, and the URL is unchanged without the p
   let sdk = make({ publishableKey: 'mana_pk_handoff_self' });
   const own = sdk.getAnonymousId(); sdk.destroy();
   assert.deepEqual(globalThis.history.calls, [], 'no replaceState without the parameter');
-  browser(`https://self.com/?mana_handoff=${own}.1794784346`, { jar }); globalThis.history = fakeHistory();
+  browser(`https://self.com/?mn_handoff=${own}.1794784346`, { jar }); globalThis.history = fakeHistory();
   sdk = make({ publishableKey: 'mana_pk_handoff_self' });
   try {
     await sdk.flush();
@@ -1303,12 +1339,12 @@ test('getHandoffUrl: the link keeps the player; the website SDK reads it back (P
     const id = game.getAnonymousId();
     const before = Math.floor(Date.now() / 1000);
     const link = new URL(game.getHandoffUrl('https://yourgame.com/buy?ref=demo#top'));
-    const [hid, at] = link.searchParams.get('mana_handoff').split('.');
+    const [hid, at] = link.searchParams.get('mn_handoff').split('.');
     assert.equal(hid, id);
     assert.ok(Number(at) >= before && Number(at) <= before + 2, 'unix seconds, now');
     assert.equal(link.searchParams.get('ref'), 'demo', 'other parameters stay');
     assert.equal(link.hash, '#top', 'the fragment stays');
-    assert.equal(new URL(game.getHandoffUrl(link.toString())).searchParams.getAll('mana_handoff').length, 1, 'a second call replaces the value');
+    assert.equal(new URL(game.getHandoffUrl(link.toString())).searchParams.getAll('mn_handoff').length, 1, 'a second call replaces the value');
     assert.equal(new URL(game.getHandoffUrl('/play')).origin, 'https://html-classic.itch.zone', 'a relative URL resolves against the page');
     assert.equal(game.getHandoffUrl('http://[bad'), 'http://[bad', 'an invalid URL is returned unchanged');
     // The website SDK reads the parameter, removes it, and joins the game ID.
@@ -1320,7 +1356,7 @@ test('getHandoffUrl: the link keeps the player; the website SDK reads it back (P
       const handoff = eventsOf(sent).find(event => event.event === 'identity_handoff');
       assert.equal(handoff.properties.source_anonymous_id, id);
       assert.equal(handoff.properties.handoff_at, Number(at));
-      assert.ok(globalThis.history.calls.length > 0 && globalThis.history.calls.every(call => !call[1].includes('mana_handoff')), 'removed from the address bar');
+      assert.ok(globalThis.history.calls.length > 0 && globalThis.history.calls.every(call => !call[1].includes('mn_handoff')), 'removed from the address bar');
     } finally { site.destroy(); delete globalThis.history; }
   } finally { game.destroy(); }
   // Before consent: no identity, the URL is unchanged.
@@ -1981,8 +2017,8 @@ test('game mode: session_start and game_open on each start; the first open is ke
     assert.equal(start.session_id, open.session_id); assert.match(open.session_id, uuid);
     assert.deepEqual(open.context.app, gameApp); assert.equal(open.channel, 'web');
     assert.ok(start.original_timestamp <= open.original_timestamp);
-    const key = [...local.stored.keys()].find(name => name.endsWith('_first-open'));
-    assert.ok(key?.startsWith('mana_'), 'stored under the SDK key');
+    const key = [...local.stored.keys()].find(name => name.endsWith('_first_open'));
+    assert.ok(key?.startsWith('mn_'), 'stored under the SDK key');
     assert.equal(local.stored.get(key), open.properties.first_open_at);
 
     // pagehide ends the session.
@@ -2028,7 +2064,7 @@ test('game and persistQueue need a valid app option: without one they are off, w
     assert.equal(warnings.length, 2);
     assert.match(warnings[0], /game option needs a valid app option/);
     assert.match(warnings[1], /persistQueue option needs a valid app option/);
-    assert.ok(![...local.stored.keys()].some(key => key.endsWith('_queue') || key.endsWith('_first-open')), 'nothing stored');
+    assert.ok(![...local.stored.keys()].some(key => key.endsWith('_queue') || key.endsWith('_first_open')), 'nothing stored');
     globalThis.window.dispatchEvent(windowError({ message: 'boom', error: new Error('boom') }));
     t.mock.method(globalThis, 'fetch', collector(sent));
     await sdk.flush();
@@ -2217,15 +2253,15 @@ test('game mode with consent: nothing stored and no game events before consent; 
     await sdk.flush();
     assert.deepEqual(tracked(eventsOf(sent)), ['menu']);
     assert.equal(eventsOf(sent)[0].session_id, undefined);
-    assert.equal(local.stored.size, 0, 'no localStorage before consent'); assert.equal(jar.find('mana_').length, 0, 'no cookie before consent');
+    assert.equal(local.stored.size, 0, 'no localStorage before consent'); assert.equal(jar.find('mn_').length, 0, 'no cookie before consent');
     sdk.setConsent(true);
     await sdk.flush();
     assert.deepEqual(tracked(eventsOf(sent)), ['menu', 'session_start', 'game_open']);
     assert.equal(named(eventsOf(sent), 'game_open')[0].properties.is_first_open, true);
-    assert.ok([...local.stored.keys()].some(key => key.endsWith('_first-open')));
+    assert.ok([...local.stored.keys()].some(key => key.endsWith('_first_open')));
     sdk.setConsent(false);
     await settle(sdk);
-    assert.ok(![...local.stored.keys()].some(key => key.endsWith('_first-open') || key.endsWith('_queue')), 'first open and stored events deleted');
+    assert.ok(![...local.stored.keys()].some(key => key.endsWith('_first_open') || key.endsWith('_queue')), 'first open and stored events deleted');
     sdk.setConsent(true);
     await sdk.flush();
     assert.equal(named(eventsOf(sent), 'game_open').length, 2, 'a new identity opens the game again');
@@ -2253,7 +2289,7 @@ test('game mode: reset() ends the session with the old identity; the next event 
 });
 
 // P-2835: game_crash at the next load and breadcrumbs, as in the game SDKs.
-const gameStateKey = local => [...local.stored.keys()].find(name => name.endsWith('_game-state'));
+const gameStateKey = local => [...local.stored.keys()].find(name => name.endsWith('_game_state'));
 const gameState = local => { const key = gameStateKey(local); return key ? JSON.parse(local.stored.get(key)) : {}; };
 /** A tab that crashes: its storage stays as it was, with no pagehide. */
 const crash = (sdk, local) => { const snapshot = new Map(local.stored); sdk.destroy(); local.stored.clear(); for (const [key, value] of snapshot) local.stored.set(key, value); };
@@ -2676,7 +2712,8 @@ for (const backend of ['localStorage', 'IndexedDB']) test(`persistQueue (${backe
     const queued = first.pending.map(event => event.message_id);
     assert.equal(queued.length, 4);
     if (idb) {
-      const [stores] = [...idb.dbs.values()];
+      const [[dbName, stores]] = [...idb.dbs.entries()];
+      assert.match(dbName, /^mn_[0-9a-f]{8}_queue$/, 'the database has the per-project key');
       assert.equal(stores.get('events').size, 4, 'in IndexedDB');
       assert.ok(![...local.stored.keys()].some(key => key.endsWith('_queue')), 'not in localStorage');
     } else assert.equal(JSON.parse([...local.stored.entries()].find(([key]) => key.endsWith('_queue'))[1]).length, 4);
@@ -2720,7 +2757,7 @@ test('persistQueue: at most 1000 stored events, none older than 7 days; off by d
   browser('https://game.example/', { local });
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
   const probe = new Analytics(gameOptions({ game: false, persistQueue: true }));
-  const key = probe.keys.firstOpen.replace(/first-open$/, 'queue');
+  const key = probe.keys.firstOpen.replace(/first_open$/, 'queue');
   probe.destroy();
   const entry = (i, at) => ({ id: `id-${i}`, seq: i, event: { type: 'track', event: `e${i}`, message_id: `id-${i}`, channel: 'web', version: '0.1.0', original_timestamp: at, context: {}, properties: {} } });
   const old = Array.from({ length: 10 }, (_, i) => entry(i, '2026-01-02T00:00:00.000Z'));
@@ -3003,10 +3040,10 @@ test('app:// page with the app option: app events (channel app, context.app, no 
     assert.ok(!JSON.stringify(sent).includes('private'));
     // No cookies on a custom scheme: identity is in localStorage, the user ID in sessionStorage.
     assert.equal(jar.writes.length, 0, 'no cookie is read or written');
-    const anonymousKey = [...local.stored.keys()].find(key => key.endsWith('_anonymous-id'));
+    const anonymousKey = [...local.stored.keys()].find(key => key.endsWith('_anonymous_id'));
     assert.equal(local.stored.get(anonymousKey), events[0].anonymous_id);
-    assert.ok([...local.stored.keys()].some(key => key.endsWith('_session-id')));
-    assert.equal([...session.stored.entries()].find(([key]) => key.endsWith('_user-id'))?.[1], 'player-1');
+    assert.ok([...local.stored.keys()].some(key => key.endsWith('_session_id')));
+    assert.equal([...session.stored.entries()].find(([key]) => key.endsWith('_user_id'))?.[1], 'player-1');
     // The next load (a new instance) keeps the anonymous ID, the session and the user ID.
     sdk.destroy(); sent.length = 0;
     const again = new Analytics({ publishableKey: 'mana_pk_desktop', endpoint: 'https://collector.example', flushIntervalMs: 60000, app: electronApp });
@@ -3018,7 +3055,7 @@ test('app:// page with the app option: app events (channel app, context.app, no 
     assert.equal(next.user_id, 'player-1');
     // reset() clears the user ID from sessionStorage.
     again.reset();
-    assert.equal([...session.stored.keys()].find(key => key.endsWith('_user-id')), undefined);
+    assert.equal([...session.stored.keys()].find(key => key.endsWith('_user_id')), undefined);
     again.destroy();
     assert.equal(warn.mock.callCount(), 0, 'no warning with a valid app option');
   } finally { sdk.destroy(); }
@@ -3172,7 +3209,7 @@ test('http and https pages are unchanged after an app page: channel web, context
       assert.deepEqual(events.map(event => event.type), ['page', 'track']);
       assert.ok(events.every(event => event.channel === 'web' && event.context.page.path === '/play'));
       assert.deepEqual(Object.keys(sent[0].body), ['events']);
-      assert.ok(jar.find('mana_').some(cookie => cookie.name.endsWith('_anonymous-id')), 'the anonymous ID is in a cookie');
+      assert.ok(jar.find('mn_').some(cookie => cookie.name.endsWith('_anonymous_id')), 'the anonymous ID is in a cookie');
       assert.equal(warn.mock.callCount(), 0);
     } finally { sdk.destroy(); warn.mock.restore(); fetchMock.mock.restore(); }
   }

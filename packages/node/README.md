@@ -61,12 +61,20 @@ warning, because the collector drops them from app events.
 
 ## Read the web SDK cookie
 
-To join a checkout or a sign-in to the browser's visitor, read the web SDK's anonymous ID cookie on your server. The name is a stable contract: `mana_<FNV-1a 32-bit hash of the publishable key>_anonymous-id`.
+To join a checkout or a sign-in to the browser's visitor, read the web SDK's anonymous ID cookie on your server. The names are fixed and do not depend on the publishable key (every Manalens project on a domain shares them):
+
+| Constant | Cookie |
+| --- | --- |
+| `SDK_COOKIES.anonymousId` | `mn_anonymous_id` |
+| `SDK_COOKIES.sessionId` | `mn_session_id` |
+| `SDK_COOKIES.userId` | `mn_user_id` |
+| `SDK_COOKIES.optOut` | `mn_opt_out` |
 
 ```js
-import { sdkCookieName } from '@manalens/node';
+import { SDK_COOKIES, sdkCookieName } from '@manalens/node';
 
-const anonymousId = req.cookies[sdkCookieName(publishableKey, 'anonymous-id')];
+const anonymousId = req.cookies[SDK_COOKIES.anonymousId];
+// The same: req.cookies[sdkCookieName('anonymous_id')]
 ```
 
 Sending `getAnonymousId()` from the page with the request is better when you can. See https://docs.manalens.dev/sdks/server#read-the-anonymous-id-from-the-cookie.

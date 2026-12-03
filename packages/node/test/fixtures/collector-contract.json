@@ -3,7 +3,8 @@
     "Collector contract of @manalens/node. The same file is in two repositories:",
     "manalens (tests/fixtures/node-sdk-contract.json): checked against packages/shared (the collector schemas and key rules).",
     "manalens-js (packages/node/test/fixtures/collector-contract.json): checked against the SDK.",
-    "Change both copies together. {{now}} is the send time and {{sdk_version}} the SDK version."
+    "Change both copies together. {{now}} is the send time and {{sdk_version}} the SDK version.",
+    "web_cookies: the fixed names of the web SDK identity cookies (P-3025), SDK_COOKIES in @manalens/node."
   ],
   "app_enums": {
     "platforms": [
@@ -41,6 +42,12 @@
     "devices": [
       "steam_deck"
     ]
+  },
+  "web_cookies": {
+    "anonymous_id": "mn_anonymous_id",
+    "session_id": "mn_session_id",
+    "user_id": "mn_user_id",
+    "opt_out": "mn_opt_out"
   },
   "batch_limits": {
     "server": 100,

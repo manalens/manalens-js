@@ -104,21 +104,32 @@ so a nonce is needed only for your own inline scripts that call
 ## Browser storage
 
 On first load the SDK creates a random UUID `anonymous_id` and stores it in a
-first-party cookie (`mana_<hash of publishable key>_anonymous-id`, one year,
-`SameSite=Lax`, `Secure` on HTTPS). If the browser rejects the cookie, the ID
-goes to `localStorage` under the same key, and then to page memory. When a
-cookie later works again, the SDK adopts the stored ID into the cookie and
-removes the `localStorage` copy. Every event carries `anonymous_id`.
+first-party cookie (`mn_anonymous_id`, one year, `SameSite=Lax`, `Secure` on
+HTTPS). If the browser rejects the cookie, the ID goes to `localStorage` under
+the same key, and then to page memory. When a cookie later works again, the
+SDK adopts the stored ID into the cookie and removes the `localStorage` copy.
+Every event carries `anonymous_id`.
 
-| Key suffix | Where | Lifetime | Purpose |
+The identity keys have fixed names. They do not depend on the publishable key,
+so a new publishable key keeps the visitor, the session and the opt-out. Every
+Manalens project on a domain shares them: two projects on one site see the
+same `anonymous_id`, and `reset()`, `optOut()` or `setConsent(false)` in one
+of them clears the identity of both. The local state of a project (the stored
+queue, the first open, the game session state) has a key with
+`<hash>`, the FNV-1a hash of the publishable key as 8 hex characters.
+
+| Key | Where | Lifetime | Purpose |
 | --- | --- | --- | --- |
-| `anonymous-id` | cookie, else localStorage, else memory | 1 year, refreshed on each event | Persistent browser ID |
-| `session-id` | cookie, else localStorage, else memory | 30 minutes of inactivity, and at most 24 hours from the start of the session | `session_id` on each event |
-| `user-id` | cookie (browser session); sessionStorage on an installed-app page | Until the browser or app closes, or `reset()` | `user_id` set by `identify()` |
-| `opt-out` | cookie and localStorage | 1 year | Set by `optOut()` |
-| `first-open` | localStorage, else memory | Until `optOut()` or `setConsent(false)` | Game mode only: the time of the first `game_open` |
-| `game-state` | localStorage | While a game session is open; removed on `pagehide`, `shutdown()`, `destroy()`, `reset()`, `optOut()` and `setConsent(false)` | Game mode only: one entry per open tab (session ID, last write time, focus, build, version), for `game_crash` |
-| `queue` | IndexedDB, else localStorage | Until the collector accepts the events; at most 1000 events and 7 days | `persistQueue` only: unsent events |
+| `mn_anonymous_id` | cookie, else localStorage, else memory | 1 year, refreshed on each event | Persistent browser ID |
+| `mn_session_id` | cookie, else localStorage, else memory | 30 minutes of inactivity, and at most 24 hours from the start of the session | `session_id` on each event |
+| `mn_user_id` | cookie (browser session); sessionStorage on an installed-app page | Until the browser or app closes, or `reset()` | `user_id` set by `identify()` |
+| `mn_opt_out` | cookie and localStorage | 1 year | Set by `optOut()` |
+| `mn_<hash>_first_open` | localStorage, else memory | Until `optOut()` or `setConsent(false)` | Game mode only: the time of the first `game_open` |
+| `mn_<hash>_game_state` | localStorage | While a game session is open; removed on `pagehide`, `shutdown()`, `destroy()`, `reset()`, `optOut()` and `setConsent(false)` | Game mode only: one entry per open tab (session ID, last write time, focus, build, version), for `game_crash` |
+| `mn_<hash>_queue` | IndexedDB (a database of that name), else localStorage | Until the collector accepts the events; at most 1000 events and 7 days | `persistQueue` only: unsent events |
+
+The SDK also writes the short-lived cookie `__mn_domain_probe` (10 seconds,
+deleted at once) to find the apex domain.
 
 Like Formo, cookies are scoped to the apex domain (`.example.com`) by default
 (`crossSubdomainCookies: true`), so `example.com` and `play.example.com` share
@@ -132,8 +143,8 @@ SDK 0.1 or from `crossSubdomainCookies: false`) migrates to the apex domain.
 
 On an installed-app page (`app://`, `file://`, Tauri, Capacitor) with the
 `app` option, the SDK uses no cookies: browsers often refuse them on a custom
-scheme. `anonymous-id` and `session-id` go to `localStorage` (else memory),
-and `user-id` to `sessionStorage`. See
+scheme. `mn_anonymous_id` and `mn_session_id` go to `localStorage` (else
+memory), and `mn_user_id` to `sessionStorage`. See
 [Installed-app pages](#installed-app-pages-electron-tauri-capacitor).
 
 Every event also carries coarse device details: `context.screen` (`width`,
@@ -428,7 +439,7 @@ another `store` value.
 Call `identify()` after login. No wallet is needed. Use a stable ID from your
 app; email is an optional trait, not the identity key. `identify()` queues an
 `identify` event with `user_id` and `traits` and flushes it. Like Formo's
-`user-id` key, the user ID is stored in a first-party browser-session cookie
+`user-id` key, the user ID is stored (`mn_user_id`) in a first-party browser-session cookie
 and is restored on later page loads, so later events carry `user_id`. Events
 sent before `identify()` share the same `anonymous_id`, so the collector can
 link them to the user.
@@ -501,11 +512,11 @@ and does not touch browser storage.
 
 ## Players who come from your game
 
-A game can open your website with a link that keeps its player: `get_handoff_url(url)` in Godot, `GetHandoffUrl(url)` in Unity and Unreal, and `getHandoffUrl(url)` in this SDK (a browser game on another domain, for example the itch.io frame). The link has a `mana_handoff` parameter: the game's anonymous ID and the time the game made the link.
+A game can open your website with a link that keeps its player: `get_handoff_url(url)` in Godot, `GetHandoffUrl(url)` in Unity and Unreal, and `getHandoffUrl(url)` in this SDK (a browser game on another domain, for example the itch.io frame). The link has a `mn_handoff` parameter: the game's anonymous ID and the time the game made the link.
 
 When the page loads, the SDK:
 
-1. Removes `mana_handoff` from the address bar (`history.replaceState`). Other parameters and the hash stay.
+1. Removes `mn_handoff` from the address bar (`history.replaceState`). Other parameters and the hash stay.
 2. Sends one `track` event `identity_handoff` with `source_anonymous_id` (the game's ID) and `handoff_at` (unix seconds).
 
 Manalens then counts the browser and the game install as one player, without `identify()`. The collector accepts a handoff for 10 minutes only, so a link that a player shares does not join other people. In consent mode the event waits for `setConsent(true)`. `setConsent(false)`, `optOut()` and `reset()` drop it. No setup is needed on the website.
@@ -516,7 +527,7 @@ From a browser game:
 button.onclick = () => window.open(manalens.getHandoffUrl('https://yourgame.com/buy'), '_blank');
 ```
 
-Call it when the player clicks: the value holds the current time and works for 10 minutes. Before consent it returns the URL unchanged. Redirects on your site must keep the `mana_handoff` parameter.
+Call it when the player clicks: the value holds the current time and works for 10 minutes. Before consent it returns the URL unchanged. Redirects on your site must keep the `mn_handoff` parameter.
 
 ## Optional consent mode
 
@@ -671,7 +682,7 @@ them:
   most), with no second clock. Each start is a new session. While the page is
   visible and focused, the flush timer keeps the open session alive, as the
   game SDKs do while the game has focus.
-- **First open** is kept in the SDK storage (key `first-open`). A player who
+- **First open** is kept in the SDK storage (key `mn_<hash>_first_open`). A player who
   has the `first_open_at` key of the earlier hand-written setup snippet is not
   counted as new.
 - **Consent mode:** `game_open` and the sessions wait for `setConsent(true)`;
@@ -679,7 +690,7 @@ them:
   first open. `reset()` sends `session_end` with the old identity; the next
   event starts a new session.
 - **Crashes:** while a game session is open, each tab keeps an entry in
-  localStorage (key `game-state`): its session ID, whether the page is visible
+  localStorage (key `mn_<hash>_game_state`): its session ID, whether the page is visible
   and has focus, and the time. It writes the entry every 5 seconds and on
   `focus`, `blur` and visibility changes. `pagehide` (a close, a reload or a
   navigation), `shutdown()`, `destroy()` and `reset()` remove it, so a normal

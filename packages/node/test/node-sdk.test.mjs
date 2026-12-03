@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { Manalens, sdkCookieName, SDK_VERSION, APP_PLATFORMS, APP_STOREFRONTS, APP_ENGINES, APP_DEVICES } from '../dist/esm/index.js';
+import { Manalens, sdkCookieName, SDK_COOKIES, SDK_VERSION, APP_PLATFORMS, APP_STOREFRONTS, APP_ENGINES, APP_DEVICES } from '../dist/esm/index.js';
 import { retryDelay, parseRetryAfter, isRetryableStatus, refusedEvents } from '../dist/esm/queue/index.js';
 import { isWellFormedKey, keyChecksum } from '../dist/esm/utils/keys.js';
 
@@ -634,8 +634,12 @@ test('link: shutdown() during the Retry-After wait stops the second try (node ha
   assert.equal(calls.length, 1, 'no second request');
 });
 
-test('sdkCookieName: the web SDK cookie name, a stable contract (P-2886)', () => {
-  // The same name as the Manalens website's own snippet key gives in the collector repo (sdkCookieName there).
-  assert.equal(sdkCookieName('mana_pk_VK9kThkmTFzjf9VNY2cP8yklqimVKuycRRkuKuoaWZE001qHAtR', 'anonymous-id'), 'mana_42df990d_anonymous-id');
-  assert.equal(sdkCookieName('mana_pk_VK9kThkmTFzjf9VNY2cP8yklqimVKuycRRkuKuoaWZE001qHAtR', 'session-id'), 'mana_42df990d_session-id');
+test('sdkCookieName and SDK_COOKIES: the fixed web SDK cookie names, without a key hash (P-3025)', () => {
+  assert.deepEqual(SDK_COOKIES, { anonymousId: 'mn_anonymous_id', sessionId: 'mn_session_id', userId: 'mn_user_id', optOut: 'mn_opt_out' });
+  assert.deepEqual(contract.web_cookies, { anonymous_id: 'mn_anonymous_id', session_id: 'mn_session_id', user_id: 'mn_user_id', opt_out: 'mn_opt_out' });
+  for (const [name, cookie] of Object.entries(contract.web_cookies)) assert.equal(sdkCookieName(name), cookie);
+  // The two-argument form of 0.4 (publishable key first) and the old names throw.
+  assert.throws(() => sdkCookieName('mana_pk_VK9kThkmTFzjf9VNY2cP8yklqimVKuycRRkuKuoaWZE001qHAtR', 'anonymous-id'), TypeError);
+  assert.throws(() => sdkCookieName('anonymous-id'), TypeError);
+  assert.throws(() => sdkCookieName('toString'), TypeError);
 });

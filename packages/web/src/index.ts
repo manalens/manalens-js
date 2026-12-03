@@ -1,7 +1,7 @@
 import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
 import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, readSessionId, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
-import { isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
+import { IDENTITY_KEYS, isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
 import { BREADCRUMBS, cleanFile, cleanMessage, ErrorLimiter, errorProperties, firstFrame, type ErrorInput, type TrackErrorOptions } from './errors';
 import { HANG_THRESHOLD_MS, HangWatchdog, hangPlace, MAX_HANG_THRESHOLD_MS, MIN_HANG_THRESHOLD_MS, type Hang } from './hang';
 import { CRASH_ALIVE_MS, CRASH_HEARTBEAT_MS, removeTab, takeCrashed, takeStillSilent, writeTab, type TabEntry } from './crash';
@@ -165,9 +165,9 @@ export class Analytics {
   private deferredTraits?: Traits;
   /** The protected-traits warning is printed once per instance. */
   private warnedProtectedTraits = false;
-  /** A game handoff (`mana_handoff`) read on load, sent once identity is allowed (P-2523). */
+  /** A game handoff (`mn_handoff`) read on load, sent once identity is allowed (P-2523). */
   private handoff?: Handoff;
-  private readonly keys: { anonymousId: string; sessionId: string; userId: string; optOut: string; firstOpen: string; gameState: string };
+  private readonly keys: { anonymousId: string; sessionId: string; userId: string; optOut: string; firstOpen: string; gameState: string; queue: string };
   /** Game mode (P-2800): game_open, sessions and errors. Only with a valid app option. */
   private readonly game: boolean;
   /** The persistent queue (G-2526), or undefined when it is off. */
@@ -304,9 +304,11 @@ export class Analytics {
       retryCount: clamp(options.retryCount, 0, 10, 3),
       maxQueueSize: clamp(options.maxQueueSize, MIN_QUEUE_BYTES, MAX_QUEUE_BYTES, MAX_QUEUE_BYTES),
     };
+    // Identity has fixed names shared by every project on the domain; local state is per project (P-3025).
     const key = (name: string) => storageKey(this.options.publishableKey, name);
-    this.keys = { anonymousId: key('anonymous-id'), sessionId: key('session-id'), userId: key('user-id'), optOut: key('opt-out'), firstOpen: key('first-open'), gameState: key('game-state') };
-    if (persistQueue === true && this.app) this.persist = new PersistentQueue(key('queue'));
+    this.keys = { ...IDENTITY_KEYS, firstOpen: key('first_open'), gameState: key('game_state'), queue: key('queue') };
+    // The queue's localStorage key is also the name of its IndexedDB database.
+    if (persistQueue === true && this.app) this.persist = new PersistentQueue(this.keys.queue);
     const hangThresholdMs = resolveHangThreshold(options.hangThresholdMs);
     if (this.game && hangThresholdMs > 0) this.hangWatchdog = new HangWatchdog(hangThresholdMs, hang => { try { this.recordHang(hang); } catch { /* Never throw from the watchdog. */ } });
     this.start();
@@ -630,7 +632,7 @@ export class Analytics {
 
   /**
    * A link to your website that keeps this player (P-2889): the URL with
-   * `mana_handoff=<anonymous ID>.<unix seconds>`. The web SDK on that site
+   * `mn_handoff=<anonymous ID>.<unix seconds>`. The web SDK on that site
    * joins the two IDs into one player. For a browser game on another domain
    * (for example the itch.io frame). The value holds the current time and the
    * collector accepts it for 10 minutes, so call it when the player clicks.
@@ -857,7 +859,7 @@ export class Analytics {
   /**
    * Game mode: once per load, when identity is allowed (after consent in
    * consent mode), start a new session and send `game_open`. The first open
-   * is kept in this SDK's storage (key `first-open`).
+   * is kept in this SDK's storage (key `mn_<hash>_first_open`).
    */
   private startGame(): void {
     if (!this.game || this.gameOpened || !this.active() || !this.identityAllowed() || this.pageExcluded()) return;
@@ -1390,13 +1392,13 @@ function retryableStatus(status: number): boolean {
   return status === 408 || status === 429 || (status >= 500 && status <= 599);
 }
 
-/** Game to website identity handoff (P-2523, renamed in P-2889): `?mana_handoff=<game anonymous ID>.<unix seconds>`. */
-const HANDOFF_PARAM = 'mana_handoff';
+/** Game to website identity handoff (P-2523, renamed in P-2889 and P-3025): `?mn_handoff=<game anonymous ID>.<unix seconds>`. */
+const HANDOFF_PARAM = 'mn_handoff';
 const HANDOFF_EVENT = 'identity_handoff';
 const HANDOFF = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{1,12})$/i;
 type Handoff = { source: string; at: number };
 
-/** Read `mana_handoff` and remove it from the address bar (other parameters and the hash stay). */
+/** Read `mn_handoff` and remove it from the address bar (other parameters and the hash stay). */
 function takeHandoff(): Handoff | undefined {
   if (typeof location === 'undefined') return undefined;
   let url: URL;
