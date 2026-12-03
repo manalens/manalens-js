@@ -5,8 +5,27 @@ import type { LoggerOptions } from './logger';
 export type Traits = Record<string, string | number | boolean | null>;
 
 /** The browser portion of Formo's event envelope. */
-/** The screen of the device in CSS pixels (P-2893). */
-export interface ScreenInfo { width?: number; height?: number; density?: number }
+/**
+ * The screen of the device in CSS pixels (P-2893), and the window's
+ * viewport (`innerWidth`, `innerHeight`) at the event (P-3031).
+ */
+export interface ScreenInfo { width?: number; height?: number; density?: number; viewport_width?: number; viewport_height?: number }
+
+/**
+ * Device facts (P-3031, manalens sdks/SPEC.md "Device details"). Chromium
+ * only: `os_version`, `cpu_arch`, and `device_model` on Android (UA client
+ * hints). Game mode only: `cpu_cores`, `memory_mb`, `gpu` (the WebGL
+ * renderer) and `graphics_api`. Never joined into an ID.
+ */
+export interface SystemInfo {
+  os_version?: string;
+  cpu_arch?: 'x64' | 'x86' | 'arm64' | 'arm';
+  cpu_cores?: number;
+  memory_mb?: number;
+  gpu?: string;
+  graphics_api?: 'webgl2' | 'webgl';
+  device_model?: string;
+}
 
 export interface AnalyticsEvent {
   type: 'page' | 'track' | 'identify' | 'traits';
@@ -42,8 +61,10 @@ export interface AnalyticsEvent {
     library_version?: string;
     /** Set from the `app` option on every event (browser and Electron games). */
     app?: AppInfo;
-    /** Coarse device details (P-2893): screen size and pixel density. */
+    /** Device details (P-2893, P-3031): screen size, pixel density and viewport. */
     screen?: ScreenInfo;
+    /** Device facts (P-3031); see SystemInfo. Left out when there are none. */
+    system?: SystemInfo;
     /** The IANA time zone, for example `Europe/Berlin`. */
     timezone?: string;
   };

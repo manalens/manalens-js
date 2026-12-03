@@ -3401,7 +3401,7 @@ test('store_click: an error in the click path never reaches the site', async t =
   } finally { sdk.destroy(); }
 });
 
-test('device details: screen size, density and the IANA time zone (no window size) on web and app events (P-2893)', async t => {
+test('device details: screen size, density, viewport and the IANA time zone on web and app events (P-2893, P-3031)', async t => {
   for (const app of [undefined, electronApp]) {
     const { window } = browser(app ? 'app://game/index.html' : 'https://example.com/');
     Object.defineProperty(window, 'sessionStorage', { configurable: true, value: memoryStorage() });
@@ -3410,12 +3410,145 @@ test('device details: screen size, density and the IANA time zone (no window siz
     const sdk = new Analytics({ publishableKey: 'mana_pk_device', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, ...(app ? { app } : {}) });
     try {
       sdk.track('level_start');
+      // The viewport is read at each event.
+      Object.assign(window, { innerWidth: 800, innerHeight: 600 });
+      sdk.track('resized');
+      Object.assign(window, { innerWidth: 100001, innerHeight: Number.NaN });
+      sdk.track('huge');
       await sdk.flush();
-      const [event] = eventsOf(sent);
-      // The window size (innerWidth, innerHeight) is not sent: it helps fingerprinting.
-      assert.deepEqual(event.context.screen, { width: 2560, height: 1440, density: 1.25 });
+      const [event, resized, huge] = eventsOf(sent);
+      // A height of 0 is left out.
+      assert.deepEqual(event.context.screen, { width: 2560, height: 1440, density: 1.25, viewport_width: 1280 });
+      assert.deepEqual(resized.context.screen, { width: 2560, height: 1440, density: 1.25, viewport_width: 800, viewport_height: 600 });
+      assert.deepEqual(huge.context.screen, { width: 2560, height: 1440, density: 1.25 });
       assert.equal(event.context.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone);
-      assert.equal(event.context.system, undefined, 'the web SDK sends no hardware');
+      assert.equal(event.context.system, undefined, 'no client hints and no game mode: no system object');
     } finally { sdk.shutdown?.(); t.mock.restoreAll(); }
+  }
+});
+
+/** navigator.userAgentData of Chromium: the platform, and the high-entropy values after a microtask. */
+const userAgentData = (platform, values, calls = []) => ({ platform, getHighEntropyValues: async hints => { calls.push(hints); return { platform, ...values }; } });
+const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('device details: Chromium client hints give os_version, cpu_arch and the Android device_model; the first events can lack them (P-3031)', async t => {
+  const cases = [
+    ['Windows', { platformVersion: '15.0.0', architecture: 'x86', bitness: '64', model: '' }, { os_version: '11', cpu_arch: 'x64' }],
+    ['Windows', { platformVersion: '13.0.0', architecture: 'arm', bitness: '64' }, { os_version: '11', cpu_arch: 'arm64' }],
+    ['Windows', { platformVersion: '10.0.0', architecture: 'x86', bitness: '32' }, { os_version: '10', cpu_arch: 'x86' }],
+    // Windows 7, 8 and 8.1 report 0: no OS version.
+    ['Windows', { platformVersion: '0.3.0', architecture: 'x86', bitness: '64' }, { cpu_arch: 'x64' }],
+    ['macOS', { platformVersion: '14.5.0', architecture: 'arm', bitness: '64', model: '' }, { os_version: '14.5.0', cpu_arch: 'arm64' }],
+    ['macOS', { platformVersion: '14.5.0-beta', architecture: 'x86', bitness: '' }, undefined],
+    ['Android', { platformVersion: '14', architecture: 'arm', bitness: '32', model: ' Pixel\u00008 ' }, { os_version: '14', cpu_arch: 'arm', device_model: 'Pixel 8' }],
+    ['Android', { platformVersion: '14.0.0', architecture: '', bitness: '', model: 'x'.repeat(80) }, { os_version: '14.0.0', device_model: 'x'.repeat(64) }],
+    ['Linux', { platformVersion: '6.5.0', architecture: 'x86', bitness: '64', model: 'Board' }, { cpu_arch: 'x64' }],
+    ['Chrome OS', { platformVersion: '14541.0.0', architecture: 'risc', bitness: '64' }, undefined],
+  ];
+  for (const [platform, values, expected] of cases) {
+    browser('https://example.com/');
+    const calls = [];
+    globalThis.navigator.userAgentData = userAgentData(platform, values, calls);
+    const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+    const sdk = new Analytics({ publishableKey: 'mana_pk_device', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+    try {
+      await nextTask();
+      sdk.track('later');
+      sdk.track('again');
+      await sdk.flush();
+      const [pageView, later, again] = eventsOf(sent);
+      assert.equal(pageView.context.system, undefined, 'the page view at init comes before the hints');
+      assert.deepEqual(later.context.system, expected, `${platform} ${JSON.stringify(values)}`);
+      assert.deepEqual(again.context.system, expected);
+      assert.deepEqual(calls, [['platformVersion', 'architecture', 'bitness', 'model']], 'asked once');
+    } finally { sdk.destroy(); t.mock.restoreAll(); }
+  }
+});
+
+test('device details: client hints that reject or throw send no system and never reach the site', async t => {
+  for (const data of [
+    { platform: 'Windows', getHighEntropyValues: async () => { throw new Error('denied'); } },
+    { platform: 'Windows', getHighEntropyValues: () => { throw new Error('sync'); } },
+    { platform: 'Windows', getHighEntropyValues: 'not a function' },
+    { get platform() { throw new Error('getter'); }, getHighEntropyValues: async () => ({}) },
+  ]) {
+    browser('https://example.com/');
+    globalThis.navigator.userAgentData = data;
+    const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+    const sdk = new Analytics({ publishableKey: 'mana_pk_device', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false });
+    try {
+      await nextTask();
+      sdk.track('later');
+      await sdk.flush();
+      assert.equal(eventsOf(sent)[0].context.system, undefined);
+    } finally { sdk.destroy(); t.mock.restoreAll(); }
+  }
+});
+
+/** A canvas whose getContext gives a WebGL stand-in; records the calls. */
+function fakeWebGL({ webgl2 = true, webgl = true, renderer = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)', debugInfo = true, throws = false } = {}) {
+  const log = { created: 0, contexts: [], lost: 0 };
+  const gl = {
+    getExtension: name => name === 'WEBGL_debug_renderer_info' ? (debugInfo ? { UNMASKED_RENDERER_WEBGL: 0x9246 } : null) : name === 'WEBGL_lose_context' ? { loseContext: () => { log.lost++; } } : null,
+    getParameter: name => name === 0x9246 ? renderer : null,
+  };
+  const createElement = tag => {
+    log.created++;
+    assert.equal(tag, 'canvas');
+    return { getContext: type => { log.contexts.push(type); if (throws) throw new Error('no GPU'); return (type === 'webgl2' && webgl2) || (type === 'webgl' && webgl) ? gl : null; } };
+  };
+  return { log, createElement };
+}
+
+test('device details, game mode: cpu_cores, memory_mb, the WebGL gpu and graphics_api, read once; websites send none (P-3031)', async t => {
+  for (const [label, game, app] of [['web game', true, gameApp], ['website', false, undefined], ['app page game', true, electronApp]]) {
+    const { document } = browser(app === electronApp ? 'app://game/index.html' : 'https://game.example/');
+    Object.defineProperty(globalThis.window, 'sessionStorage', { configurable: true, value: memoryStorage() });
+    Object.assign(globalThis.navigator, { hardwareConcurrency: 16, deviceMemory: 8, userAgentData: userAgentData('Windows', { platformVersion: '15.0.0', architecture: 'x86', bitness: '64', model: '' }) });
+    const webgl = fakeWebGL();
+    document.createElement = webgl.createElement;
+    const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+    const sdk = new Analytics({ publishableKey: 'mana_pk_device', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, persistQueue: false, ...(app ? { app } : {}), game });
+    try {
+      await nextTask();
+      sdk.track('level_start');
+      sdk.track('level_complete');
+      await sdk.flush();
+      const events = eventsOf(sent);
+      const last = events.at(-1);
+      if (!game) {
+        assert.deepEqual(last.context.system, { os_version: '11', cpu_arch: 'x64' }, label);
+        assert.equal(webgl.log.created, 0, 'no WebGL context outside game mode');
+        continue;
+      }
+      // session_start and game_open are sent at init: the game values are there, the client hints not yet.
+      assert.deepEqual(events[0].context.system, { cpu_cores: 16, memory_mb: 8192, gpu: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)', graphics_api: 'webgl2' }, label);
+      assert.deepEqual(last.context.system, { os_version: '11', cpu_arch: 'x64', cpu_cores: 16, memory_mb: 8192, gpu: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)', graphics_api: 'webgl2' }, label);
+      assert.equal(last.channel, app === electronApp ? 'app' : 'web');
+      assert.deepEqual(webgl.log, { created: 1, contexts: ['webgl2'], lost: 1 }, 'one throwaway context, released');
+    } finally { sdk.destroy(); t.mock.restoreAll(); }
+  }
+});
+
+test('device details, game mode: WebGL 1, a masked or missing renderer, no WebGL, and out-of-range values', async t => {
+  const cases = [
+    [{ webgl2: false }, {}, { gpu: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)', graphics_api: 'webgl' }],
+    [{ debugInfo: false }, {}, { graphics_api: 'webgl2' }],
+    [{ renderer: '  \n\t ' }, {}, { graphics_api: 'webgl2' }],
+    [{ renderer: 'Apple\u0007GPU' + 'x'.repeat(200) }, {}, { gpu: ('Apple GPU' + 'x'.repeat(200)).slice(0, 128), graphics_api: 'webgl2' }],
+    [{ webgl2: false, webgl: false }, { hardwareConcurrency: 0, deviceMemory: 0 }, undefined],
+    [{ throws: true }, { hardwareConcurrency: 4.5, deviceMemory: 0.25 }, { memory_mb: 256 }],
+    [{ throws: true }, { hardwareConcurrency: 2048, deviceMemory: '8' }, undefined],
+  ];
+  for (const [gl, nav, expected] of cases) {
+    const { document } = browser('https://game.example/');
+    Object.assign(globalThis.navigator, nav);
+    document.createElement = fakeWebGL(gl).createElement;
+    const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+    const sdk = new Analytics(gameOptions({ persistQueue: false }));
+    try {
+      await sdk.flush();
+      assert.deepEqual(eventsOf(sent)[0].context.system, expected, JSON.stringify([gl, nav]));
+    } finally { sdk.destroy(); t.mock.restoreAll(); }
   }
 });

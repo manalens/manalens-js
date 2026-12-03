@@ -32,12 +32,15 @@ export function pageContext(pageUrl = location.href, excludedParams: readonly st
 }
 
 const pixels = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.min(Math.round(value), 100000) : undefined;
+/** The viewport: a whole number of CSS pixels from 1 to 100000, else left out. */
+const viewport = (value: unknown): number | undefined => { const size = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0; return size >= 1 && size <= 100000 ? size : undefined; };
 const definedOnly = <T extends object>(value: T): Partial<T> => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
 
 /**
- * Coarse device details (P-2893): the screen size and pixel density, and the
- * IANA time zone. No window size and no other browser or hardware values:
- * they would only help fingerprinting. A value the browser does not give is left out.
+ * Device details of every event (P-2893, P-3031): the screen size and pixel
+ * density, the viewport (`innerWidth`, `innerHeight`) now, and the IANA time
+ * zone. A value the browser does not give is left out. `context.system` is
+ * added by the SDK instance (device.ts).
  */
 export function deviceDetails(): { screen?: ScreenInfo; timezone?: string } {
   const out: { screen?: ScreenInfo; timezone?: string } = {};
@@ -47,6 +50,8 @@ export function deviceDetails(): { screen?: ScreenInfo; timezone?: string } {
       width: pixels(window.screen?.width),
       height: pixels(window.screen?.height),
       density: typeof ratio === 'number' && ratio >= 0.25 && ratio <= 16 ? Math.round(ratio * 100) / 100 : undefined,
+      viewport_width: viewport(window.innerWidth),
+      viewport_height: viewport(window.innerHeight),
     });
     if (Object.keys(screen).length) out.screen = screen;
   }

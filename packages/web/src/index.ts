@@ -1,5 +1,6 @@
 import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
+import { DeviceSystem } from './device';
 import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, useServerCookie, readSessionId, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
 import { IDENTITY_KEYS, isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
 import { BREADCRUMBS, cleanFile, cleanMessage, ErrorLimiter, errorProperties, firstFrame, type ErrorInput, type TrackErrorOptions } from './errors';
@@ -16,7 +17,7 @@ import { clickedHref, STORE_CLICK_EVENT, storeLink } from './store-links';
 export const LIBRARY_NAME = 'Manalens Web SDK';
 export const LIBRARY_VERSION = '0.16.0';
 
-export type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, Traits } from './types';
+export type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, ScreenInfo, SystemInfo, Traits } from './types';
 export type { TrackingOptions } from './tracking';
 export type { LoggerOptions, LogLevel } from './logger';
 export { logLevels } from './logger';
@@ -170,6 +171,8 @@ export class Analytics {
   private readonly keys: { anonymousId: string; sessionId: string; userId: string; optOut: string; firstOpen: string; gameState: string; queue: string };
   /** Game mode (P-2800): game_open, sessions and errors. Only with a valid app option. */
   private readonly game: boolean;
+  /** context.system (P-3031): the client hints, and the game mode values. Made in start(). */
+  private device?: DeviceSystem;
   /** The persistent queue (G-2526), or undefined when it is off. */
   private readonly persist?: PersistentQueue;
   private persistLoaded = false;
@@ -342,6 +345,7 @@ export class Analytics {
     // (not from an excluded page, whose campaign would carry to later events).
     // App events have no page and no campaign.
     if (!this.appChannel && !this.pageExcluded()) this.captureContext();
+    this.device = new DeviceSystem(this.game);
     this.timer = setInterval(() => { this.keepGameSessionAlive(); void this.flushDue(); }, this.options.flushIntervalMs);
     window.addEventListener('pagehide', this.onPageHide);
     window.addEventListener('pageshow', this.onPageShow);
@@ -806,11 +810,17 @@ export class Analytics {
       channel: this.appChannel ? 'app' : 'web',
       version: LIBRARY_VERSION,
       original_timestamp: originalTimestamp,
-      context: { ...(context ?? this.eventContext()), library_name: LIBRARY_NAME, library_version: LIBRARY_VERSION, ...(this.app ? { app: this.app } : {}) },
+      context: { ...(context ?? this.eventContext()), ...this.systemContext(), library_name: LIBRARY_NAME, library_version: LIBRARY_VERSION, ...(this.app ? { app: this.app } : {}) },
       properties,
       ...(identity ?? {}),
       ...(type === 'identify' || type === 'traits' ? { traits } : {}),
     };
+  }
+
+  /** `context.system` when there are values (P-3031); an empty object is not sent. */
+  private systemContext(): Pick<AnalyticsEvent['context'], 'system'> {
+    const system = this.device?.system();
+    return system ? { system } : {};
   }
 
   private push(payload: AnalyticsEvent): void {

@@ -147,17 +147,43 @@ scheme. `mn_anonymous_id` and `mn_session_id` go to `localStorage` (else
 memory), and `mn_user_id` to `sessionStorage`. See
 [Installed-app pages](#installed-app-pages-electron-tauri-capacitor).
 
-Every event also carries coarse device details: `context.screen` (`width`,
-`height`, `density`) and
-`context.timezone` (the IANA name, for example `Europe/Berlin`). The SDK reads
-no other browser or hardware values (no window size, GPU, memory, or fonts), because they
-would only help fingerprinting. Manalens shows the screen as the Resolution
-filter and breakdown.
-
 By default identity is always on, like Formo. There is no remote
 `attribution_enabled` check. To stop collection, pass `disabled: true` (the SDK
 then reads and writes no browser storage) or call `optOut()`. Sites that need
 consent before analytics storage can use the optional consent mode below.
+
+### Device details
+
+Every event carries device details (P-2893, P-3031). A value the browser does
+not give is left out, and an empty object is not sent:
+
+| Key | When | Value |
+| --- | --- | --- |
+| `context.screen.width`, `.height` | every event | `screen.width`, `screen.height` (CSS pixels) |
+| `context.screen.density` | every event | `devicePixelRatio`, two decimals |
+| `context.screen.viewport_width`, `.viewport_height` | every event | `innerWidth`, `innerHeight` at the event |
+| `context.timezone` | every event | The IANA time zone, for example `Europe/Berlin` |
+| `context.system.os_version` | Chromium | From the UA client hints: Windows `10` or `11`, the macOS or Android version |
+| `context.system.cpu_arch` | Chromium | `x64`, `x86`, `arm64` or `arm` |
+| `context.system.device_model` | Chromium on Android | The device model, for example `Pixel 8` |
+| `context.system.cpu_cores` | game mode | `navigator.hardwareConcurrency` |
+| `context.system.memory_mb` | game mode | `navigator.deviceMemory` × 1024 (the browser rounds it and caps it at 8 GB or less) |
+| `context.system.gpu` | game mode | The WebGL renderer (`UNMASKED_RENDERER_WEBGL`), for example `ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 ...)`; browsers can mask it |
+| `context.system.graphics_api` | game mode | `webgl2` or `webgl` |
+
+The SDK asks Chromium for the client hints once at start
+(`navigator.userAgentData.getHighEntropyValues`). They arrive a moment later,
+so the first events of a page (the first page view, `session_start`) can lack
+them. Other browsers send no `system` values outside game mode. In game mode
+the SDK reads the CPU, memory and GPU once, at the first event; for the GPU
+it makes a throwaway WebGL context and releases it at once. Websites (without
+`game`) never make a WebGL context and send no CPU, memory or GPU.
+
+Privacy: these are device facts only, sent so you can see what your players
+run and triage crashes. Manalens never uses them for fingerprinting or to recognise a browser
+(the anonymous ID does that) and never joins them into an ID. They hold no
+serial numbers or hardware or advertising IDs. Manalens shows them as
+filters and breakdowns (Resolution, OS version, GPU, memory, ...).
 
 ### Server-set anonymous ID cookie
 
