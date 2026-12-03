@@ -1,5 +1,15 @@
 # @manalens/web
 
+## 0.17.0
+
+Released 2026-12-03.
+
+### Minor Changes
+
+- b04c657: Breaking: new storage names (P-3025). The identity cookies have fixed names without a hash of the publishable key: `mn_anonymous_id`, `mn_session_id`, `mn_user_id` and `mn_opt_out` (also their localStorage, memory and sessionStorage fallbacks). A new publishable key now keeps the visitor, the session and the opt-out, and every Manalens project on a domain shares these cookies. The local state of a project keeps the key hash: `mn_<hash>_queue` (also the IndexedDB name), `mn_<hash>_first_open` and `mn_<hash>_game_state`. The domain probe cookie is `__mn_domain_probe`. The old `mana_<hash>_` names are not read or moved.
+- d03c4eb: New `serverCookie` option (snippet: `data-server-cookie="true"`, P-3026). Your server sets `mn_anonymous_id` in a `Set-Cookie` header (for example with `ensureAnonymousId()` of `@manalens/node`), and the SDK only reads it, so Safari does not cap it at 7 days. Without the cookie, the SDK creates and stores the ID as before. `reset()`, `optOut()` and `setConsent(false)` still delete it.
+- 1515501: Detailed device data (P-3031). Every event sends `context.screen.viewport_width` and `viewport_height`. Chromium sends `context.system.os_version`, `cpu_arch` and, on Android, `device_model` from the UA client hints (the first events of a page can lack them). Game mode also sends `cpu_cores`, `memory_mb`, `gpu` (the WebGL renderer) and `graphics_api`. Needs a collector that accepts them.
+
 ## 0.16.0
 
 ### Minor Changes

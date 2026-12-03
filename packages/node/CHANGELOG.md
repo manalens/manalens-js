@@ -1,5 +1,14 @@
 # @manalens/node
 
+## 0.5.0
+
+Released 2026-12-03.
+
+### Minor Changes
+
+- b04c657: Breaking: `sdkCookieName(name)` takes only the cookie name (`anonymous_id`, `session_id`, `user_id`, `opt_out`) and returns the fixed web SDK name, for example `mn_anonymous_id` (P-3025). The names no longer depend on the publishable key. The two-argument form of 0.4 throws a `TypeError`. New `SDK_COOKIES` constant with the four names.
+- d03c4eb: New `ensureAnonymousId(req, res, options?)` for Node.js and Express, and `anonymousIdCookie({ cookieHeader, secure, domain, maxAgeSeconds })` for any framework (P-3026): the site's server sets the web SDK's `mn_anonymous_id` cookie, which Safari does not cap at 7 days. A valid ID is kept and set again so the one-year expiry rolls; nothing is set after an opt-out. `@manalens/node/cookies` has these helpers without Node.js imports, for edge runtimes.
+
 ## 0.4.0
 
 ### Minor Changes

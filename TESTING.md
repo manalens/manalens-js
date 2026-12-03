@@ -7,9 +7,9 @@ and `scripts/zero-dependencies.test.mjs` (no runtime dependencies and no
 install scripts in either package). `.github/workflows/security.yml` runs
 `pnpm audit` and zizmor.
 
-On 2026-11-29 (local run): `pnpm install --frozen-lockfile`, `pnpm typecheck`,
-and `pnpm build` passed, and `pnpm test` passed 4 repository script tests, 161
-web tests, and 45 Node SDK tests. On 2026-11-26: `npm publish --dry-run` passed for both packed tarballs,
+On 2026-12-03 (local run): `pnpm install --frozen-lockfile`, `pnpm typecheck`,
+and `pnpm build` passed, and `pnpm test` passed 4 repository script tests, 176
+web tests, and 52 Node SDK tests. On 2026-11-26: `npm publish --dry-run` passed for both packed tarballs,
 and the packed `@manalens/node` loads with `require` and `import`.
 
 ## @manalens/web (packages/web)
