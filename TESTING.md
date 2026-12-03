@@ -18,7 +18,7 @@ and the packed `@manalens/node` loads with `require` and `import`.
 events, the script snippet (including `data-cross-subdomain`), the first-party
 `anonymous_id` cookie with localStorage and memory fallbacks, cookie migration
 to the apex domain, publishable-key scoping (only `mana_pk_` keys pass), the 30-minute `session_id` and its 24-hour maximum age (also a stored session of a pre-release SDK build, which is not continued), `getSessionId()`, the reason codes of a refused batch, a 413 that halves the batch (sent again at once without backoff or a counted retry, one event dropped, full size after a success, no second send from the pagehide keepalive send), identify
-events with persisted `user_id`, `reset()`, `optOut()` / `optIn()`, the
+events with persisted `user_id`, cross-domain tracking (`getCrossDomainUrl()` sets `mana_aid`; on load `mana_aid` leaves the address bar, an invalid value is ignored, and one `alias` event with `previous_id` waits for consent, is dropped by `reset()`, `optOut()`, `setConsent(false)` and an excluded timezone, and is not sent for the browser's own ID), `reset()`, `optOut()` / `optIn()`, the
 optional consent mode (`requireConsent`, `setConsent`, `data-require-consent`),
 failed in-flight batches after `reset()`, `setConsent(false)` (also then `true`), `optOut()` (also then `optIn()`), deletion and
 opt-out persistence before consent, sanitized
