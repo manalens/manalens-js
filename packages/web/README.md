@@ -89,8 +89,7 @@ Content-Security-Policy: connect-src 'self' https://events.manalens.dev
 
 | Directive | Source | When |
 | --- | --- | --- |
-| `connect-src` | `https://events.manalens.dev` | Always (events) |
-| `connect-src` | `https://api.manalens.dev` | Only if you call `link()` ([Verify Steam ownership](#verify-steam-ownership)) |
+| `connect-src` | `https://events.manalens.dev` | Always (events, and `link()`: see [Verify Steam ownership](#verify-steam-ownership)) |
 | `script-src` | `https://cdn.manalens.dev` | Only for the [HTML snippet](#html-snippet-cdn) |
 
 With a reverse proxy (the `endpoint` option), allow that origin instead;
@@ -167,7 +166,7 @@ analytics.track('signup_completed', { plan: 'starter' });
 | --- | --- | --- |
 | `publishableKey` | required | The project publishable key (`mana_pk_...`). Safe to ship in a page or a game build. Any other value, such as a secret key (`mana_sk_`) or an API key (`mana_api_`), throws an error. Sent in the `x-publishable-key` header. |
 | `endpoint` | `https://events.manalens.dev` | Collector base URL. Set it only for a reverse proxy (your own origin, or a path such as `/mana`) or a local collector. The SDK posts to `<endpoint>/v0/events`. Snippet: `data-endpoint` |
-| `apiEndpoint` | from `endpoint` | API base URL of `link()`. Default: the `endpoint` with an `events.` host changed to `api.` (`https://events.manalens.dev` gives `https://api.manalens.dev`). Other endpoints are used as they are. Snippet: `data-api-endpoint` |
+| `apiEndpoint` | `endpoint` | Base URL of `link()`. `https://events.manalens.dev` takes `POST /v0/link` too, so a page needs one Manalens host in its CSP. With a reverse proxy, set it to `https://events.manalens.dev`: the link limit per IP address would count every player as your proxy. Snippet: `data-api-endpoint` |
 | `crossSubdomainCookies` | `true` | Apex-domain identity cookies; `false` for host-only |
 | `autoPageviews` | `true` | Initial pageview, SPA navigation (`history.pushState` / `replaceState`), back and forward (`popstate`) and `manalens:navigate`; see [Pageviews](#pageviews). Snippet: `data-auto-pageviews="false"` |
 | `storeClicks` | `true` | Send `store_click` when a visitor clicks a link to a Steam store page; see [Store clicks](#store-clicks). `false` sends none. Snippet: `data-store-clicks="false"` |
