@@ -1,6 +1,7 @@
 import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
 import { DeviceSystem } from './device';
+import { automatedBrowser } from './automation';
 import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, readSessionId, type ServerCookie, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
 import { IDENTITY_KEYS, isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
 import { BREADCRUMBS, cleanFile, cleanMessage, ErrorLimiter, errorProperties, firstFrame, type ErrorInput, type TrackErrorOptions } from './errors';
@@ -175,6 +176,8 @@ export class Analytics {
   private readonly game: boolean;
   /** context.system (P-3031): the client hints, and the game mode values. Made in start(). */
   private device?: DeviceSystem;
+  /** P-2976: checked once, before the first event; see automation.ts. */
+  private readonly automated = automatedBrowser();
   /** The persistent queue (G-2526), or undefined when it is off. */
   private readonly persist?: PersistentQueue;
   private persistLoaded = false;
@@ -832,7 +835,7 @@ export class Analytics {
       channel: this.appChannel ? 'app' : 'web',
       version: LIBRARY_VERSION,
       original_timestamp: originalTimestamp,
-      context: { ...(context ?? this.eventContext()), ...this.systemContext(), library_name: LIBRARY_NAME, library_version: LIBRARY_VERSION, ...(this.app ? { app: this.app } : {}) },
+      context: { ...(context ?? this.eventContext()), ...this.systemContext(), library_name: LIBRARY_NAME, library_version: LIBRARY_VERSION, ...(this.app ? { app: this.app } : {}), ...(this.automated ? { automation: true as const } : {}) },
       properties,
       ...(identity ?? {}),
       ...(type === 'identify' || type === 'traits' ? { traits } : {}),

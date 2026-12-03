@@ -67,6 +67,8 @@ export interface AnalyticsEvent {
     system?: SystemInfo;
     /** The IANA time zone, for example `Europe/Berlin`. */
     timezone?: string;
+    /** Set when the page runs in an automated browser (WebDriver, PhantomJS, Nightmare, Cypress); see automation.ts. */
+    automation?: true;
   };
   properties: Record<string, string | number | boolean | null>;
   /** Persistent first-party browser ID (UUID). Absent only in consent mode before consent. */
