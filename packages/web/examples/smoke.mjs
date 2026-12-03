@@ -1219,114 +1219,143 @@ test('identify() while opted out is a no-op, and optIn() starts without a user I
 });
 
 const gameId = '22222222-2222-4222-8222-222222222222';
-test('game handoff: mana_handoff leaves the address bar and one identity_handoff event joins the game ID', async t => {
-  browser(`https://example.com/wiki?tab=boss&mana_handoff=${gameId.toUpperCase()}.1794784346#drops`);
+const otherId = '33333333-3333-4333-8333-333333333333';
+const aliases = sent => eventsOf(sent).filter(event => event.event === 'alias');
+
+test('cross-domain tracking: mn_aid leaves the address bar and one alias event links the IDs', async t => {
+  browser(`https://example.com/wiki?tab=boss&mn_aid=${gameId.toUpperCase()}#drops`);
   const history = fakeHistory(); globalThis.history = history;
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
-  const sdk = new Analytics({ publishableKey: 'mana_pk_handoff', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_alias', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
   try {
     assert.equal(globalThis.location.href, 'https://example.com/wiki?tab=boss#drops');
     assert.deepEqual(history.calls, [['replace', 'https://example.com/wiki?tab=boss#drops']]);
+    const own = sdk.getAnonymousId();
     await sdk.flush();
     const events = eventsOf(sent);
-    const handoff = events.filter(event => event.event === 'identity_handoff');
-    assert.equal(handoff.length, 1);
-    assert.deepEqual(handoff[0].properties, { source_anonymous_id: gameId, handoff_at: 1794784346 });
-    assert.equal(handoff[0].anonymous_id, sdk.getAnonymousId());
-    assert.ok(events.every(event => !JSON.stringify(event).includes('mana_pk_hid')), 'no event carries the parameter');
-    // A reload (same page, no parameter) sends no second handoff.
-    const again = new Analytics({ publishableKey: 'mana_pk_handoff', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+    const alias = aliases(sent);
+    assert.equal(alias.length, 1);
+    assert.equal(alias[0].type, 'track');
+    assert.deepEqual(alias[0].properties, { previous_id: gameId }, 'only previous_id, in lower case');
+    assert.equal(alias[0].anonymous_id, own);
+    assert.equal(sdk.getAnonymousId(), own, 'the browser keeps its own anonymous ID');
+    assert.notEqual(own, gameId);
+    assert.ok(events.every(event => !JSON.stringify(event).includes('mn_aid')), 'no event carries the parameter');
+    // A reload (same page, no parameter) sends no second alias.
+    const again = new Analytics({ publishableKey: 'mana_pk_alias', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
     await again.flush(); again.destroy();
-    assert.equal(eventsOf(sent).filter(event => event.event === 'identity_handoff').length, 1);
+    assert.equal(aliases(sent).length, 1);
   } finally { sdk.destroy(); delete globalThis.history; }
 });
 
-test('game handoff: waits for consent, and is dropped by setConsent(false), opt-out or a malformed value', async t => {
-  browser(`https://consent.com/?mana_handoff=${gameId}.1794784346`);
+test('cross-domain tracking: an invalid mn_aid is ignored and still removed', async t => {
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  for (const value of ['', 'not-an-id', `${gameId}.1794784346`, `${gameId}x`, gameId.slice(1), `{${gameId}}`]) {
+    browser(`https://bad.com/?mn_aid=${encodeURIComponent(value)}&q=1#top`); globalThis.history = fakeHistory();
+    const sdk = make({ publishableKey: 'mana_pk_alias_bad' });
+    try {
+      await sdk.flush();
+      assert.equal(globalThis.location.href, 'https://bad.com/?q=1#top', value);
+      assert.equal(aliases(sent).length, 0, value);
+    } finally { sdk.destroy(); }
+  }
+  delete globalThis.history;
+});
+
+test('cross-domain tracking: waits for consent, and is dropped by setConsent(false), optOut(), reset() or an excluded timezone', async t => {
+  browser(`https://consent.com/?mn_aid=${gameId}`);
   globalThis.history = fakeHistory();
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
-  let sdk = make({ publishableKey: 'mana_pk_handoff_consent', requireConsent: true });
+  let sdk = make({ publishableKey: 'mana_pk_alias_consent', requireConsent: true });
   try {
     await sdk.flush();
     assert.equal(globalThis.location.search, '', 'removed before consent too');
-    assert.equal(eventsOf(sent).some(event => event.event === 'identity_handoff'), false);
+    assert.equal(aliases(sent).length, 0);
     sdk.setConsent(true); await sdk.flush();
-    const [handoff] = eventsOf(sent).filter(event => event.event === 'identity_handoff');
-    assert.match(handoff.anonymous_id, uuid);
-    assert.equal(handoff.properties.source_anonymous_id, gameId);
+    const [alias] = aliases(sent);
+    assert.match(alias.anonymous_id, uuid);
+    assert.deepEqual(alias.properties, { previous_id: gameId });
     sdk.destroy();
 
     sent.length = 0;
-    browser(`https://withdraw.com/?mana_handoff=${gameId}.1794784346`); globalThis.history = fakeHistory();
-    sdk = make({ publishableKey: 'mana_pk_handoff_withdraw', requireConsent: true });
+    browser(`https://withdraw.com/?mn_aid=${gameId}`); globalThis.history = fakeHistory();
+    sdk = make({ publishableKey: 'mana_pk_alias_withdraw', requireConsent: true });
     sdk.setConsent(false); sdk.setConsent(true); await sdk.flush();
-    assert.equal(eventsOf(sent).some(event => event.event === 'identity_handoff'), false, 'withdrawn consent drops the handoff');
+    assert.equal(aliases(sent).length, 0, 'withdrawn consent drops the alias');
     sdk.destroy();
 
-    browser(`https://optout.com/?mana_handoff=${gameId}.1794784346`); globalThis.history = fakeHistory();
-    sdk = make({ publishableKey: 'mana_pk_handoff_optout', requireConsent: true });
+    browser(`https://optout.com/?mn_aid=${gameId}`); globalThis.history = fakeHistory();
+    sdk = make({ publishableKey: 'mana_pk_alias_optout', requireConsent: true });
     sdk.optOut(); sdk.optIn(); sdk.setConsent(true); await sdk.flush();
-    assert.equal(eventsOf(sent).some(event => event.event === 'identity_handoff'), false, 'opt-out drops the handoff');
+    assert.equal(aliases(sent).length, 0, 'opt-out drops the alias');
     sdk.destroy();
 
-    for (const value of ['not-an-id', `${gameId}`, `${gameId}.abc`]) {
-      browser(`https://bad.com/?mana_handoff=${encodeURIComponent(value)}&q=1`); globalThis.history = fakeHistory();
-      sdk = make({ publishableKey: 'mana_pk_handoff_bad' });
-      await sdk.flush();
-      assert.equal(globalThis.location.search, '?q=1', value);
-      assert.equal(eventsOf(sent).some(event => event.event === 'identity_handoff'), false, value);
-      sdk.destroy();
-    }
+    browser(`https://reset.com/?mn_aid=${gameId}`); globalThis.history = fakeHistory();
+    sdk = make({ publishableKey: 'mana_pk_alias_reset', requireConsent: true });
+    sdk.reset(); sdk.setConsent(true); await sdk.flush();
+    assert.equal(aliases(sent).length, 0, 'reset() drops the alias');
+    sdk.destroy();
+
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    browser(`https://zone.com/?mn_aid=${gameId}&q=1`); globalThis.history = fakeHistory();
+    sdk = make({ publishableKey: 'mana_pk_alias_zone', tracking: { excludeTimezones: [zone] } });
+    await sdk.flush();
+    assert.equal(globalThis.location.search, '?q=1', 'removed in an excluded timezone too');
+    assert.equal(aliases(sent).length, 0, 'an excluded timezone drops the alias');
   } finally { sdk.destroy(); delete globalThis.history; }
 });
 
-test('game handoff: an own ID is ignored, and the URL is unchanged without the parameter', async t => {
+test('cross-domain tracking: an own ID sends no alias, and the URL is unchanged without the parameter', async t => {
   const jar = cookieJar();
   browser('https://self.com/', { jar });
   globalThis.history = fakeHistory();
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
-  let sdk = make({ publishableKey: 'mana_pk_handoff_self' });
+  let sdk = make({ publishableKey: 'mana_pk_alias_self' });
   const own = sdk.getAnonymousId(); sdk.destroy();
   assert.deepEqual(globalThis.history.calls, [], 'no replaceState without the parameter');
-  browser(`https://self.com/?mana_handoff=${own}.1794784346`, { jar }); globalThis.history = fakeHistory();
-  sdk = make({ publishableKey: 'mana_pk_handoff_self' });
+  browser(`https://self.com/?mn_aid=${own.toUpperCase()}`, { jar }); globalThis.history = fakeHistory();
+  sdk = make({ publishableKey: 'mana_pk_alias_self' });
   try {
     await sdk.flush();
-    assert.equal(eventsOf(sent).some(event => event.event === 'identity_handoff'), false);
+    assert.equal(globalThis.location.search, '');
+    assert.equal(aliases(sent).length, 0);
+    assert.equal(sdk.getAnonymousId(), own);
   } finally { sdk.destroy(); delete globalThis.history; }
 });
 
-test('getHandoffUrl: the link keeps the player; the website SDK reads it back (P-2889)', async t => {
+test('getCrossDomainUrl: sets mn_aid to the anonymous ID; the website SDK reads it back', async t => {
   browser('https://html-classic.itch.zone/html/123/index.html');
-  const game = make({ publishableKey: 'mana_pk_handoff_game' });
+  const game = make({ publishableKey: 'mana_pk_alias_game' });
   try {
     const id = game.getAnonymousId();
-    const before = Math.floor(Date.now() / 1000);
-    const link = new URL(game.getHandoffUrl('https://yourgame.com/buy?ref=demo#top'));
-    const [hid, at] = link.searchParams.get('mana_handoff').split('.');
-    assert.equal(hid, id);
-    assert.ok(Number(at) >= before && Number(at) <= before + 2, 'unix seconds, now');
+    const link = new URL(game.getCrossDomainUrl('https://yourgame.com/buy?ref=demo#top'));
+    assert.equal(link.searchParams.get('mn_aid'), id, 'only the anonymous ID, no timestamp');
     assert.equal(link.searchParams.get('ref'), 'demo', 'other parameters stay');
-    assert.equal(link.hash, '#top', 'the fragment stays');
-    assert.equal(new URL(game.getHandoffUrl(link.toString())).searchParams.getAll('mana_handoff').length, 1, 'a second call replaces the value');
-    assert.equal(new URL(game.getHandoffUrl('/play')).origin, 'https://html-classic.itch.zone', 'a relative URL resolves against the page');
-    assert.equal(game.getHandoffUrl('http://[bad'), 'http://[bad', 'an invalid URL is returned unchanged');
-    // The website SDK reads the parameter, removes it, and joins the game ID.
+    assert.equal(link.hash, '#top', 'the hash stays');
+    assert.equal(link.toString(), `https://yourgame.com/buy?ref=demo&mn_aid=${id}#top`);
+    assert.equal(game.getCrossDomainUrl('https://yourgame.com/'), `https://yourgame.com/?mn_aid=${id}`);
+    const replaced = new URL(game.getCrossDomainUrl(`https://yourgame.com/buy?mn_aid=${otherId}&x=1&mn_aid=old`));
+    assert.deepEqual(replaced.searchParams.getAll('mn_aid'), [id], 'an existing value is replaced');
+    assert.equal(replaced.searchParams.get('x'), '1');
+    assert.equal(new URL(game.getCrossDomainUrl('/play')).origin, 'https://html-classic.itch.zone', 'a relative URL resolves against the page');
+    assert.equal(game.getCrossDomainUrl('http://[bad'), 'http://[bad', 'an invalid URL is returned unchanged');
+    // The website SDK reads the parameter, removes it, and sends the alias.
     const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
     browser(link.toString()); globalThis.history = fakeHistory();
-    const site = make({ publishableKey: 'mana_pk_handoff_site' });
+    const site = make({ publishableKey: 'mana_pk_alias_site' });
     try {
       await site.flush();
-      const handoff = eventsOf(sent).find(event => event.event === 'identity_handoff');
-      assert.equal(handoff.properties.source_anonymous_id, id);
-      assert.equal(handoff.properties.handoff_at, Number(at));
-      assert.ok(globalThis.history.calls.length > 0 && globalThis.history.calls.every(call => !call[1].includes('mana_handoff')), 'removed from the address bar');
+      assert.deepEqual(aliases(sent).map(event => event.properties), [{ previous_id: id }]);
+      assert.equal(globalThis.location.href, 'https://yourgame.com/buy?ref=demo#top', 'removed from the address bar');
     } finally { site.destroy(); delete globalThis.history; }
+    // Opted out: no ID, the URL is unchanged.
+    game.optOut();
+    assert.equal(game.getCrossDomainUrl('https://yourgame.com/buy'), 'https://yourgame.com/buy');
   } finally { game.destroy(); }
   // Before consent: no identity, the URL is unchanged.
   browser('https://html-classic.itch.zone/html/123/index.html');
-  const waiting = make({ publishableKey: 'mana_pk_handoff_consent', requireConsent: true });
-  try { assert.equal(waiting.getHandoffUrl('https://yourgame.com/buy'), 'https://yourgame.com/buy'); } finally { waiting.destroy(); }
+  const waiting = make({ publishableKey: 'mana_pk_alias_consent', requireConsent: true });
+  try { assert.equal(waiting.getCrossDomainUrl('https://yourgame.com/buy?mn_aid=keep'), 'https://yourgame.com/buy?mn_aid=keep'); } finally { waiting.destroy(); }
 });
 
 // P-2516: optional app context for browser and Electron games.

@@ -332,7 +332,7 @@ init({
 `traits(traits)`, `link({ provider: 'steam', ticket })`,
 `trackError(errorOrMessage, options?)`, `reset()`, `setConsent(granted)`,
 `optOut()`, `optIn()`, `isOptedOut()`, `getUserId()`, `getAnonymousId()`,
-`getSessionId()`, `flush(keepalive?)`, `shutdown(timeoutMs?)`, `destroy()`.
+`getSessionId()`, `getCrossDomainUrl(url)`, `flush(keepalive?)`, `shutdown(timeoutMs?)`, `destroy()`.
 
 | Method | Notes |
 | --- | --- |
@@ -499,24 +499,24 @@ for one year, so later page loads send nothing. `optIn()` removes the flag and
 creates a new anonymous ID. `disabled: true` turns the SDK off for one instance
 and does not touch browser storage.
 
-## Players who come from your game
+## Cross-domain tracking
 
-A game can open your website with a link that keeps its player: `get_handoff_url(url)` in Godot, `GetHandoffUrl(url)` in Unity and Unreal, and `getHandoffUrl(url)` in this SDK (a browser game on another domain, for example the itch.io frame). The link has a `mana_handoff` parameter: the game's anonymous ID and the time the game made the link.
+A game or another domain can open your website with a link that keeps its player. The link has a `mn_aid` parameter that holds the anonymous ID of the game or the other site. Make the link with `getCrossDomainUrl(url)` in this SDK (for example in a browser game on another domain, such as the itch.io frame). The game SDKs have the same function: `get_cross_domain_url(url)` in Godot and `GetCrossDomainUrl(url)` in Unity and Unreal.
 
 When the page loads, the SDK:
 
-1. Removes `mana_handoff` from the address bar (`history.replaceState`). Other parameters and the hash stay.
-2. Sends one `track` event `identity_handoff` with `source_anonymous_id` (the game's ID) and `handoff_at` (unix seconds).
+1. Removes `mn_aid` from the address bar (`history.replaceState`). Other parameters and the hash stay.
+2. Sends one `track` event `alias` with `previous_id` (the anonymous ID from the link). The browser keeps its own anonymous ID.
 
-Manalens then counts the browser and the game install as one player, without `identify()`. The collector accepts a handoff for 10 minutes only, so a link that a player shares does not join other people. In consent mode the event waits for `setConsent(true)`. `setConsent(false)`, `optOut()` and `reset()` drop it. No setup is needed on the website.
+Manalens then counts the browser and the game install as one player, without `identify()`. Only a UUID counts. In consent mode the event waits for `setConsent(true)`. `setConsent(false)`, `optOut()` and `reset()` drop it. No event is sent when the ID is the browser's own ID. No setup is needed on the website.
 
 From a browser game:
 
 ```js
-button.onclick = () => window.open(manalens.getHandoffUrl('https://yourgame.com/buy'), '_blank');
+button.onclick = () => window.open(manalens.getCrossDomainUrl('https://yourgame.com/buy'), '_blank');
 ```
 
-Call it when the player clicks: the value holds the current time and works for 10 minutes. Before consent it returns the URL unchanged. Redirects on your site must keep the `mana_handoff` parameter.
+An existing `mn_aid` in the URL is replaced. Before consent, after `optOut()` or on an excluded page it returns the URL unchanged. Redirects on your site must keep the `mn_aid` parameter.
 
 ## Optional consent mode
 
