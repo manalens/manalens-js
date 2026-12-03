@@ -241,6 +241,71 @@ test('storage names (P-3025): fixed identity cookies shared by every project; pe
   } finally { second.destroy(); }
 });
 
+test('serverCookie (P-3026): a server-set mn_anonymous_id is read and never written, refreshed or moved from JavaScript', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://play.server.com/', { jar, local });
+  const serverId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  // As the server set it: host-only, one year.
+  jar.set(`mn_anonymous_id=${serverId}; path=/; max-age=31536000; samesite=lax; secure`);
+  jar.writes.length = 0;
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  const debug = t.mock.method(console, 'debug', () => {});
+  const sdk = new Analytics({ publishableKey: 'mana_pk_server', endpoint: 'https://collector.example', flushIntervalMs: 60000, serverCookie: true, logger: { enabled: true, levels: ['debug'] } });
+  try {
+    sdk.track('signup_started');
+    assert.equal(sdk.getAnonymousId(), serverId);
+    await sdk.flush();
+    assert.ok(eventsOf(sent).every(event => event.anonymous_id === serverId));
+    assert.deepEqual(jar.writes.filter(raw => raw.startsWith('mn_anonymous_id=')), [], 'no JavaScript write of the server cookie');
+    assert.ok(jar.writes.some(raw => raw.startsWith('mn_session_id=')), 'the session cookie stays with the SDK');
+    const cookie = jar.find('mn_anonymous_id')[0];
+    assert.equal(cookie.hostOnly, true, 'not moved to the apex domain'); assert.equal(local.stored.get('mn_anonymous_id'), undefined);
+    assert.equal(debug.mock.calls.filter(call => String(call.arguments[0]).includes('serverCookie')).length, 0);
+    // reset() still deletes it, and the SDK then sets a new ID from JavaScript until the server sets one again.
+    sdk.reset();
+    assert.equal(jar.read('mn_anonymous_id'), undefined);
+    const fresh = sdk.getAnonymousId();
+    assert.notEqual(fresh, serverId); assert.equal(jar.read('mn_anonymous_id'), fresh);
+    assert.equal(debug.mock.calls.filter(call => String(call.arguments[0]).includes('serverCookie')).length, 1, 'logged once at debug');
+    sdk.getAnonymousId(); sdk.track('again');
+    assert.equal(debug.mock.calls.filter(call => String(call.arguments[0]).includes('serverCookie')).length, 1, 'only once');
+  } finally { sdk.destroy(); }
+});
+
+test('serverCookie: without the server cookie (a static page) the SDK creates and stores the ID; optOut() and setConsent(false) delete it', async t => {
+  const jar = cookieJar();
+  browser('https://static.server.com/', { jar });
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  const sdk = new Analytics({ publishableKey: 'mana_pk_server', endpoint: 'https://collector.example', flushIntervalMs: 60000, serverCookie: true });
+  try {
+    await sdk.flush();
+    const id = eventsOf(sent)[0].anonymous_id;
+    assert.match(id, uuid);
+    assert.equal(jar.find('mn_anonymous_id')[0].domain, 'server.com', 'stored from JavaScript as without the option');
+    sdk.setConsent(false);
+    assert.equal(jar.read('mn_anonymous_id'), undefined, 'setConsent(false) deletes it');
+    sdk.setConsent(true);
+    jar.set('mn_anonymous_id=0f8fad5b-d9cb-469f-a165-70867728950e; path=/; max-age=31536000');
+    sdk.optOut();
+    assert.equal(jar.read('mn_anonymous_id'), undefined, 'optOut() deletes the server cookie too');
+  } finally { sdk.destroy(); }
+});
+
+test('snippet data-server-cookie="true" turns on serverCookie', async () => {
+  const { window, document, jar } = browser('https://snippet-server.com/');
+  const serverId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  jar.set(`mn_anonymous_id=${serverId}; path=/; max-age=31536000`);
+  jar.writes.length = 0;
+  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', serverCookie: 'true' } };
+  const sent = [];
+  const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
+  vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
+  await window.manalens.flush();
+  assert.equal(sent[0].events[0].anonymous_id, serverId);
+  assert.deepEqual(jar.writes.filter(raw => raw.startsWith('mn_anonymous_id=')), []);
+  window.manalens.destroy();
+});
+
 test('route changes create new pageviews and failed batches retry in memory', async () => {
   const { window } = browser('https://example.com/');
   const sent = [];

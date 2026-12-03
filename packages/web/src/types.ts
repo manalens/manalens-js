@@ -87,6 +87,19 @@ export interface AnalyticsOptions {
    */
   crossSubdomainCookies?: boolean;
   /**
+   * The site's server sets the `mn_anonymous_id` cookie (P-3026), for example
+   * with `ensureAnonymousId()` of `@manalens/node` in a middleware. Default
+   * false. Safari keeps a cookie that JavaScript writes for at most 7 days,
+   * but a cookie from the site's own server in a `Set-Cookie` header for its
+   * full lifetime. When true, the SDK reads the cookie and never writes,
+   * refreshes or moves it from JavaScript. When the cookie is missing (a
+   * static page, the first request), the SDK creates and stores the ID
+   * itself, as without the option. `reset()`, `optOut()` and
+   * `setConsent(false)` still delete it. The session, user ID and opt-out
+   * cookies stay with the SDK.
+   */
+  serverCookie?: boolean;
+  /**
    * Consent mode, default false. When true, no cookie or localStorage is read
    * or written, and events carry no anonymous_id / session_id / user_id, until
    * setConsent(true). For sites behind a consent banner (e.g. EU visitors).

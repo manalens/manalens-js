@@ -39,6 +39,16 @@
         "default": "./dist/cjs/index.js"
       }
     },
+    "./cookies": {
+      "import": {
+        "types": "./dist/esm/cookies.d.ts",
+        "default": "./dist/esm/cookies.js"
+      },
+      "require": {
+        "types": "./dist/cjs/cookies.d.ts",
+        "default": "./dist/cjs/cookies.js"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [

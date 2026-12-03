@@ -159,6 +159,43 @@ By default identity is always on, like Formo. There is no remote
 then reads and writes no browser storage) or call `optOut()`. Sites that need
 consent before analytics storage can use the optional consent mode below.
 
+### Server-set anonymous ID cookie
+
+Safari keeps a cookie that JavaScript writes (`document.cookie`) for at most 7
+days, so a Safari visitor who comes back after a week gets a new
+`anonymous_id`. A cookie that your site's own server sets in a `Set-Cookie`
+header keeps its full lifetime. Set it with `@manalens/node`
+(`ensureAnonymousId()` or `anonymousIdCookie()`, see its README for Next.js
+and Express) and turn on `serverCookie`:
+
+```ts
+init({ publishableKey: 'YOUR_PUBLISHABLE_KEY', serverCookie: true });
+```
+
+```html
+<script src="..." data-publishable-key="YOUR_PUBLISHABLE_KEY" data-server-cookie="true"></script>
+```
+
+With `serverCookie: true`, the SDK reads `mn_anonymous_id` and never writes,
+refreshes or moves it from JavaScript (a write would make it a capped cookie
+again). Your server sets it again on each response, so the one-year expiry
+rolls. When the cookie is missing (a static page, or a page your server code
+does not run on), the SDK creates and stores the ID itself, as without the
+option, and logs it once at `debug`; your server keeps that ID on the next
+request. `reset()`, `optOut()` and `setConsent(false)` still delete the
+cookie. The session, user ID and opt-out cookies stay with the SDK.
+
+Limits:
+
+- The cookie must come from the server that serves your site. Safari 16.4
+  and later also cap a server cookie when the responding server's IP address
+  is not the site's, so a separate tracking subdomain on another host does not
+  help.
+- A static host (no server code) cannot set it, and neither can
+  events.manalens.dev (another site).
+- Do not set it on a response that a shared cache (a CDN) stores: every
+  visitor of that cached page would get the same ID.
+
 ## Usage
 
 ```ts
@@ -179,6 +216,7 @@ analytics.track('signup_completed', { plan: 'starter' });
 | `endpoint` | `https://events.manalens.dev` | Collector base URL. Set it only for a reverse proxy (your own origin, or a path such as `/mana`) or a local collector. The SDK posts to `<endpoint>/v0/events`. Snippet: `data-endpoint` |
 | `apiEndpoint` | `endpoint` | Base URL of `link()`. `https://events.manalens.dev` takes `POST /v0/link` too, so a page needs one Manalens host in its CSP. With a reverse proxy, set it to `https://events.manalens.dev`: the link limit per IP address would count every player as your proxy. Snippet: `data-api-endpoint` |
 | `crossSubdomainCookies` | `true` | Apex-domain identity cookies; `false` for host-only |
+| `serverCookie` | `false` | Your server sets `mn_anonymous_id`; the SDK only reads it. See [Server-set anonymous ID cookie](#server-set-anonymous-id-cookie). Snippet: `data-server-cookie="true"` |
 | `autoPageviews` | `true` | Initial pageview, SPA navigation (`history.pushState` / `replaceState`), back and forward (`popstate`) and `manalens:navigate`; see [Pageviews](#pageviews). Snippet: `data-auto-pageviews="false"` |
 | `storeClicks` | `true` | Send `store_click` when a visitor clicks a link to a Steam store page; see [Store clicks](#store-clicks). `false` sends none. Snippet: `data-store-clicks="false"` |
 | `batchSize` | `30` | Events per request (the collector takes at most 50) |
@@ -837,6 +875,7 @@ console logs. Add the `data-app-*` attributes for a browser game (see above).
 | `data-endpoint` | `endpoint` (default `https://events.manalens.dev`) |
 | `data-api-endpoint` | `apiEndpoint` |
 | `data-cross-subdomain="false"` | `crossSubdomainCookies: false` |
+| `data-server-cookie="true"` | `serverCookie: true` |
 | `data-require-consent="true"` | `requireConsent: true` |
 | `data-auto-pageviews="false"` | `autoPageviews: false` |
 | `data-store-clicks="false"` | `storeClicks: false` |

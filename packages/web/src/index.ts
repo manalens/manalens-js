@@ -1,6 +1,6 @@
 import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
-import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, readSessionId, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
+import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, useServerCookie, readSessionId, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
 import { IDENTITY_KEYS, isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
 import { BREADCRUMBS, cleanFile, cleanMessage, ErrorLimiter, errorProperties, firstFrame, type ErrorInput, type TrackErrorOptions } from './errors';
 import { HANG_THRESHOLD_MS, HangWatchdog, hangPlace, MAX_HANG_THRESHOLD_MS, MIN_HANG_THRESHOLD_MS, type Hang } from './hang';
@@ -309,6 +309,12 @@ export class Analytics {
     this.keys = { ...IDENTITY_KEYS, firstOpen: key('first_open'), gameState: key('game_state'), queue: key('queue') };
     // The queue's localStorage key is also the name of its IndexedDB database.
     if (persistQueue === true && this.app) this.persist = new PersistentQueue(this.keys.queue);
+    let loggedNoServerCookie = false;
+    useServerCookie(options.serverCookie === true, () => {
+      if (loggedNoServerCookie) return;
+      loggedNoServerCookie = true;
+      this.logger.log('debug', 'serverCookie: no mn_anonymous_id cookie from the server, so the SDK sets it from JavaScript');
+    });
     const hangThresholdMs = resolveHangThreshold(options.hangThresholdMs);
     if (this.game && hangThresholdMs > 0) this.hangWatchdog = new HangWatchdog(hangThresholdMs, hang => { try { this.recordHang(hang); } catch { /* Never throw from the watchdog. */ } });
     this.start();

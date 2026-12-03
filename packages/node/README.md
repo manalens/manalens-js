@@ -79,6 +79,87 @@ const anonymousId = req.cookies[SDK_COOKIES.anonymousId];
 
 Sending `getAnonymousId()` from the page with the request is better when you can. See https://docs.manalens.dev/sdks/server#read-the-anonymous-id-from-the-cookie.
 
+## Set the anonymous ID cookie on your server
+
+Safari keeps a cookie that JavaScript writes for at most 7 days, so the web
+SDK's anonymous ID of a Safari visitor resets after a week. A cookie that your
+site's own server sets in a `Set-Cookie` header keeps its full lifetime. Set
+`mn_anonymous_id` in a middleware, and turn on `serverCookie: true` in the web
+SDK (snippet: `data-server-cookie="true"`), so the SDK only reads it.
+
+- `ensureAnonymousId(req, res, options?)`: Node.js `http` and Express. Reads
+  `req.headers.cookie`, adds the cookie to `res` (other `Set-Cookie` headers
+  stay) and returns the anonymous ID. `secure` defaults to whether the
+  request came over HTTPS (`req.secure`, a TLS socket or
+  `X-Forwarded-Proto: https`).
+- `anonymousIdCookie({ cookieHeader, secure, domain, maxAgeSeconds })`: any
+  framework. Returns `{ anonymousId, setCookie }`, where `setCookie` is the
+  `Set-Cookie` header value. `secure` defaults to true.
+
+A valid ID in the cookie (a UUID, as the web SDK makes) is kept; otherwise a
+new `crypto.randomUUID()` is made. The cookie is set again on every response,
+so its one-year expiry rolls: `Path=/`, `Max-Age=31536000`, `SameSite=Lax`,
+`Secure`, and `Domain` when you pass `domain` (`example.com` shares the ID
+with every subdomain, like the web SDK's default `crossSubdomainCookies`). It
+is not `HttpOnly`: the web SDK reads it. After `optOut()` in the browser
+(`mn_opt_out=true`), nothing is made or refreshed and both return undefined
+for the ID. The cookie is only in the response: in the same request, use the
+returned ID.
+
+`@manalens/node/cookies` has these helpers and the cookie names without the
+rest of the SDK and without Node.js imports, so it runs in edge runtimes too.
+
+Next.js middleware:
+
+```ts
+// middleware.ts
+import { NextResponse, type NextRequest } from 'next/server';
+import { anonymousIdCookie, SDK_COOKIES, ANONYMOUS_ID_MAX_AGE_SECONDS } from '@manalens/node/cookies';
+
+export function middleware(request: NextRequest) {
+  const response = NextResponse.next();
+  const secure = request.nextUrl.protocol === 'https:';
+  const { anonymousId } = anonymousIdCookie({ cookieHeader: request.headers.get('cookie'), secure });
+  if (anonymousId) {
+    response.cookies.set(SDK_COOKIES.anonymousId, anonymousId, {
+      path: '/',
+      maxAge: ANONYMOUS_ID_MAX_AGE_SECONDS,
+      sameSite: 'lax',
+      secure,
+      httpOnly: false,
+      // domain: '.example.com', // to share it with every subdomain
+    });
+  }
+  return response;
+}
+
+export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'] };
+```
+
+Express:
+
+```js
+import express from 'express';
+import { ensureAnonymousId } from '@manalens/node';
+
+const app = express();
+app.set('trust proxy', true); // behind a proxy or a load balancer, so req.secure is right
+app.use((req, res, next) => {
+  req.anonymousId = ensureAnonymousId(req, res, { domain: 'example.com' });
+  next();
+});
+```
+
+Limits:
+
+- It must run on the server that serves your site's pages. Safari 16.4 and
+  later also cap a server cookie when the responding server's IP address is
+  not the site's.
+- A static host (no server code) cannot set it. events.manalens.dev cannot
+  set it either: it is another site.
+- Do not set it on a response that a shared cache (a CDN) stores: every
+  visitor of that cached page would get the same ID.
+
 ## Verify Steam ownership
 
 `link()` links the Steam account of a player with a Steam ticket. The game

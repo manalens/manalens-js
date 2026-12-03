@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { Manalens, sdkCookieName, SDK_COOKIES, SDK_VERSION, APP_PLATFORMS, APP_STOREFRONTS, APP_ENGINES, APP_DEVICES } from '../dist/esm/index.js';
+import { Manalens, sdkCookieName, SDK_COOKIES, anonymousIdCookie, ensureAnonymousId, ANONYMOUS_ID_MAX_AGE_SECONDS, SDK_VERSION, APP_PLATFORMS, APP_STOREFRONTS, APP_ENGINES, APP_DEVICES } from '../dist/esm/index.js';
 import { retryDelay, parseRetryAfter, isRetryableStatus, refusedEvents } from '../dist/esm/queue/index.js';
 import { isWellFormedKey, keyChecksum } from '../dist/esm/utils/keys.js';
 
@@ -642,4 +642,107 @@ test('sdkCookieName and SDK_COOKIES: the fixed web SDK cookie names, without a k
   assert.throws(() => sdkCookieName('mana_pk_VK9kThkmTFzjf9VNY2cP8yklqimVKuycRRkuKuoaWZE001qHAtR', 'anonymous-id'), TypeError);
   assert.throws(() => sdkCookieName('anonymous-id'), TypeError);
   assert.throws(() => sdkCookieName('toString'), TypeError);
+});
+
+const SERVER_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+test('anonymousIdCookie: keeps a valid ID and sets it again so the one-year expiry rolls (P-3026)', () => {
+  assert.equal(ANONYMOUS_ID_MAX_AGE_SECONDS, 31536000);
+  const kept = anonymousIdCookie({ cookieHeader: `theme=dark; mn_anonymous_id=${SERVER_ID}; mn_session_id=x` });
+  assert.deepEqual(kept, { anonymousId: SERVER_ID, setCookie: `mn_anonymous_id=${SERVER_ID}; Path=/; Max-Age=31536000; SameSite=Lax; Secure` });
+  assert.ok(!/HttpOnly/i.test(kept.setCookie), 'the web SDK reads it');
+  // A UUID of another version (v7) is valid, as in the web SDK; upper case is kept as lower case.
+  const v7 = '01890a5d-ac96-774b-bcce-b302099a8057';
+  assert.equal(anonymousIdCookie({ cookieHeader: `mn_anonymous_id=${v7.toUpperCase()}` }).anonymousId, v7);
+  // Domain, secure: false and a shorter lifetime.
+  assert.equal(anonymousIdCookie({ cookieHeader: `mn_anonymous_id=${SERVER_ID}`, domain: 'Example.com', secure: false, maxAgeSeconds: 600 }).setCookie, `mn_anonymous_id=${SERVER_ID}; Path=/; Max-Age=600; SameSite=Lax; Domain=.example.com`);
+  assert.equal(anonymousIdCookie({ domain: '.example.co.uk' }).setCookie.includes('; Domain=.example.co.uk'), true);
+});
+
+test('anonymousIdCookie: a missing or invalid ID becomes a new UUID; a host-only and a domain cookie take the first valid one', () => {
+  for (const cookieHeader of [undefined, null, '', 'mn_anonymous_id=', 'mn_anonymous_id=not-a-uuid', 'mn_anonymous_id=%E0%A4%A', 'xmn_anonymous_id=' + SERVER_ID, 'mn_anonymous_id=00000000-0000-0000-0000-000000000000']) {
+    const { anonymousId, setCookie } = anonymousIdCookie({ cookieHeader });
+    assert.match(anonymousId, UUID_V4, String(cookieHeader));
+    assert.notEqual(anonymousId, SERVER_ID);
+    assert.ok(setCookie.startsWith(`mn_anonymous_id=${anonymousId}; `));
+  }
+  assert.equal(anonymousIdCookie({ cookieHeader: `mn_anonymous_id=bad; mn_anonymous_id=${SERVER_ID}` }).anonymousId, SERVER_ID);
+});
+
+test('anonymousIdCookie: mn_opt_out=true makes and refreshes nothing; a bad domain or lifetime throws', () => {
+  assert.deepEqual(anonymousIdCookie({ cookieHeader: `mn_anonymous_id=${SERVER_ID}; mn_opt_out=true` }), { anonymousId: undefined, setCookie: undefined });
+  assert.deepEqual(anonymousIdCookie({ cookieHeader: 'mn_opt_out=true' }), { anonymousId: undefined, setCookie: undefined });
+  assert.equal(anonymousIdCookie({ cookieHeader: `mn_anonymous_id=${SERVER_ID}; mn_opt_out=false` }).anonymousId, SERVER_ID);
+  for (const domain of ['example.com; HttpOnly', 'localhost', 'exa mple.com', '', 'example.com\r\nX: y']) assert.throws(() => anonymousIdCookie({ domain }), TypeError, domain);
+  for (const maxAgeSeconds of [0, -1, 1.5, Number.NaN, Infinity]) assert.throws(() => anonymousIdCookie({ maxAgeSeconds }), TypeError, String(maxAgeSeconds));
+});
+
+/** A small stand-in for http.ServerResponse: case-insensitive headers. */
+const fakeResponse = (headers = {}) => {
+  const map = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+  return { map, headersSent: false, getHeader: name => map.get(name.toLowerCase()), setHeader(name, value) { map.set(name.toLowerCase(), value); return this; } };
+};
+
+test('ensureAnonymousId: appends to Set-Cookie without clobbering other cookies, and replaces its own header on a second call', () => {
+  const res = fakeResponse({ 'Set-Cookie': 'session=abc; Path=/; HttpOnly' });
+  const id = ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}` }, secure: true }, res);
+  assert.equal(id, SERVER_ID);
+  assert.deepEqual(res.getHeader('set-cookie'), ['session=abc; Path=/; HttpOnly', `mn_anonymous_id=${SERVER_ID}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`]);
+  ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}` }, secure: true }, res, { domain: 'example.com' });
+  assert.deepEqual(res.getHeader('set-cookie'), ['session=abc; Path=/; HttpOnly', `mn_anonymous_id=${SERVER_ID}; Path=/; Max-Age=31536000; SameSite=Lax; Domain=.example.com; Secure`]);
+  const list = fakeResponse({ 'set-cookie': ['a=1', 'b=2'] });
+  const fresh = ensureAnonymousId({ headers: {} }, list);
+  assert.match(fresh, UUID_V4);
+  assert.deepEqual(list.getHeader('set-cookie'), ['a=1', 'b=2', `mn_anonymous_id=${fresh}; Path=/; Max-Age=31536000; SameSite=Lax`], 'plain http: no Secure');
+});
+
+test('ensureAnonymousId: Secure from the request (TLS socket, X-Forwarded-Proto), opt-out, and a response whose headers are sent', () => {
+  const tls = fakeResponse();
+  ensureAnonymousId({ headers: {}, socket: { encrypted: true } }, tls);
+  assert.ok(tls.getHeader('set-cookie')[0].endsWith('; Secure'));
+  const proxied = fakeResponse();
+  ensureAnonymousId({ headers: { 'x-forwarded-proto': 'https, http' } }, proxied);
+  assert.ok(proxied.getHeader('set-cookie')[0].endsWith('; Secure'));
+  const forced = fakeResponse();
+  ensureAnonymousId({ headers: {}, secure: true }, forced, { secure: false });
+  assert.ok(!forced.getHeader('set-cookie')[0].includes('Secure'));
+  const optedOut = fakeResponse({ 'set-cookie': 'a=1' });
+  assert.equal(ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}; mn_opt_out=true` } }, optedOut), undefined);
+  assert.equal(optedOut.getHeader('set-cookie'), 'a=1', 'nothing added after opt-out');
+  const sent = fakeResponse(); sent.headersSent = true;
+  assert.equal(ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}` } }, sent), SERVER_ID);
+  assert.equal(sent.getHeader('set-cookie'), undefined);
+});
+
+test('ensureAnonymousId with a real node:http server: the browser gets the cookie with the other Set-Cookie headers', async () => {
+  const { createServer } = await import('node:http');
+  const server = createServer((req, res) => {
+    res.setHeader('Set-Cookie', 'other=1; Path=/');
+    const id = ensureAnonymousId(req, res);
+    res.end(id ?? 'none');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const first = await fetch(url);
+    const id = await first.text();
+    assert.match(id, UUID_V4);
+    assert.deepEqual(first.headers.getSetCookie(), ['other=1; Path=/', `mn_anonymous_id=${id}; Path=/; Max-Age=31536000; SameSite=Lax`]);
+    const second = await fetch(url, { headers: { cookie: `mn_anonymous_id=${id}` } });
+    assert.equal(await second.text(), id, 'kept on the next request');
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('@manalens/node/cookies: the cookie helpers without the SDK, with no node: imports (edge runtimes), in ESM and CJS', async () => {
+  const esm = await import('@manalens/node/cookies');
+  assert.equal(esm.anonymousIdCookie, anonymousIdCookie);
+  assert.deepEqual(esm.SDK_COOKIES, SDK_COOKIES);
+  const { createRequire } = await import('node:module');
+  const cjs = createRequire(import.meta.url)('@manalens/node/cookies');
+  assert.equal(cjs.anonymousIdCookie({ cookieHeader: `mn_anonymous_id=${SERVER_ID}` }).anonymousId, SERVER_ID);
+  for (const file of ['cookies.js', 'anonymous-id-cookie.js', 'cookie-name.js']) {
+    const code = readFileSync(new URL(`../dist/esm/${file}`, import.meta.url), 'utf8');
+    assert.ok(!/from ['"]node:|require\(['"]node:/.test(code), file);
+  }
 });
