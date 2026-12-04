@@ -4,7 +4,8 @@
     "manalens (tests/fixtures/node-sdk-contract.json): checked against packages/shared (the collector schemas and key rules).",
     "manalens-js (packages/node/test/fixtures/collector-contract.json): checked against the SDK.",
     "Change both copies together. {{now}} is the send time and {{sdk_version}} the SDK version.",
-    "web_cookies: the fixed names of the web SDK identity cookies (P-3025), SDK_COOKIES in @manalens/node."
+    "web_cookies: the fixed names of the web SDK identity cookies (P-3025), SDK_COOKIES in @manalens/node.",
+    "requests.app: the system details come from the SDK's test hook (the sdks/SPEC.md fixture values) and the test runs with TZ=Asia/Singapore, so utc_offset is 480."
   ],
   "app_enums": {
     "platforms": [
@@ -395,7 +396,7 @@
                 "platform": "linux",
                 "engine": "godot"
               },
-              "library_name": "@manalens/node",
+              "library_name": "Manalens Node SDK",
               "library_version": "{{sdk_version}}"
             }
           },
@@ -414,7 +415,7 @@
                 "platform": "linux",
                 "engine": "godot"
               },
-              "library_name": "@manalens/node",
+              "library_name": "Manalens Node SDK",
               "library_version": "{{sdk_version}}"
             }
           },
@@ -433,7 +434,7 @@
                 "platform": "linux",
                 "engine": "godot"
               },
-              "library_name": "@manalens/node",
+              "library_name": "Manalens Node SDK",
               "library_version": "{{sdk_version}}"
             }
           }
@@ -448,11 +449,18 @@
           "storefront": "steam",
           "app_version": "1.4.0",
           "build": "571",
-          "engine": "other"
+          "engine": "other",
+          "store_app_id": "480"
         },
         "locale": "en",
         "anonymousId": "11111111-1111-4111-8111-111111111111",
-        "sessionId": "22222222-2222-4222-8222-222222222222"
+        "sessionId": "22222222-2222-4222-8222-222222222222",
+        "screen": {
+          "width": 1920,
+          "height": 1080,
+          "dpi": 96,
+          "refresh_rate": 144
+        }
       },
       "calls": [
         [
@@ -506,11 +514,30 @@
                 "storefront": "steam",
                 "app_version": "1.4.0",
                 "build": "571",
-                "engine": "other"
+                "engine": "other",
+                "store_app_id": "480"
               },
               "locale": "en",
-              "library_name": "@manalens/node",
-              "library_version": "{{sdk_version}}"
+              "utc_offset": 480,
+              "library_name": "Manalens Node SDK",
+              "library_version": "{{sdk_version}}",
+              "screen": {
+                "width": 1920,
+                "height": 1080,
+                "dpi": 96,
+                "refresh_rate": 144
+              },
+              "system": {
+                "os_version": "10.0.22631",
+                "cpu": "AMD Ryzen 7 5800X 8-Core Processor",
+                "cpu_arch": "x64",
+                "cpu_cores": 16,
+                "memory_mb": 32768,
+                "gpu": "NVIDIA GeForce RTX 3060",
+                "gpu_driver": "560.94",
+                "vram_mb": 12288,
+                "graphics_api": "d3d12"
+              }
             }
           },
           {
@@ -531,11 +558,30 @@
                 "storefront": "steam",
                 "app_version": "1.4.0",
                 "build": "571",
-                "engine": "other"
+                "engine": "other",
+                "store_app_id": "480"
               },
               "locale": "en",
-              "library_name": "@manalens/node",
-              "library_version": "{{sdk_version}}"
+              "utc_offset": 480,
+              "library_name": "Manalens Node SDK",
+              "library_version": "{{sdk_version}}",
+              "screen": {
+                "width": 1920,
+                "height": 1080,
+                "dpi": 96,
+                "refresh_rate": 144
+              },
+              "system": {
+                "os_version": "10.0.22631",
+                "cpu": "AMD Ryzen 7 5800X 8-Core Processor",
+                "cpu_arch": "x64",
+                "cpu_cores": 16,
+                "memory_mb": 32768,
+                "gpu": "NVIDIA GeForce RTX 3060",
+                "gpu_driver": "560.94",
+                "vram_mb": 12288,
+                "graphics_api": "d3d12"
+              }
             }
           },
           {
@@ -556,11 +602,30 @@
                 "storefront": "steam",
                 "app_version": "1.4.0",
                 "build": "571",
-                "engine": "other"
+                "engine": "other",
+                "store_app_id": "480"
               },
               "locale": "en",
-              "library_name": "@manalens/node",
-              "library_version": "{{sdk_version}}"
+              "utc_offset": 480,
+              "library_name": "Manalens Node SDK",
+              "library_version": "{{sdk_version}}",
+              "screen": {
+                "width": 1920,
+                "height": 1080,
+                "dpi": 96,
+                "refresh_rate": 144
+              },
+              "system": {
+                "os_version": "10.0.22631",
+                "cpu": "AMD Ryzen 7 5800X 8-Core Processor",
+                "cpu_arch": "x64",
+                "cpu_cores": 16,
+                "memory_mb": 32768,
+                "gpu": "NVIDIA GeForce RTX 3060",
+                "gpu_driver": "560.94",
+                "vram_mb": 12288,
+                "graphics_api": "d3d12"
+              }
             }
           }
         ]

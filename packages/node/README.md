@@ -44,6 +44,68 @@ const analytics = new Manalens('mana_pk_...', {
 });
 ```
 
+### App context
+
+Every app event has these `context` fields:
+
+| Field | Value |
+| --- | --- |
+| `app` | The `app` option: `platform`, and optionally `storefront`, `app_version`, `build`, `engine`, `device`, `store_app_id`, `engine_version`. |
+| `locale` | The `locale` option, when you set it. |
+| `utc_offset` | The clock's offset from UTC in minutes at the event, for example `480` for UTC+8 (-720 to 840). |
+| `system` | Device details. The SDK reads them once, when you make the client. |
+| `screen` | The `screen` option, when you set it. |
+| `library_name`, `library_version` | `Manalens Node SDK` and the SDK version. |
+
+`app.store_app_id` is the Steam App ID of this build: 1 to 10 digits. A whole
+number also works (`480` is sent as `"480"`). Set the demo's own App ID in the
+demo build. The SDK drops a bad value with one warning and keeps the event.
+`app.engine_version` is the engine version, for example the Electron version
+(`process.versions.electron`).
+
+`context.system` has these values:
+
+- `os_version`: the numeric OS version. Windows `10.0.22631` (the first three
+  numbers of `os.release()`), macOS `14.5` (from SystemVersion.plist), Linux
+  `6.5.0` (the kernel version without its suffix). Other systems send none.
+- `cpu`: the CPU model name, at most 128 characters.
+- `cpu_arch`: `x64`, `x86`, `arm64`, `arm` or `other` (from `process.arch`).
+- `cpu_cores`: the number of logical processors (`os.availableParallelism()`).
+- `memory_mb`: the physical memory in MB (1 MB = 1048576 bytes).
+
+The values are device facts only: no serial numbers and no hardware IDs.
+Node.js cannot read the GPU, the graphics API or the screen, so the SDK does
+not send them. A value that the SDK cannot read is left out.
+
+Node.js has no screen. In Electron, pass the primary display as the `screen`
+option after the app is ready:
+
+```ts
+import { app as electronApp, screen } from 'electron';
+
+await electronApp.whenReady();
+const display = screen.getPrimaryDisplay();
+const analytics = new Manalens('mana_pk_...', {
+  endpoint: 'https://collect.example.com',
+  mode: 'app',
+  app: { platform: 'windows', storefront: 'steam', store_app_id: 480, engine: 'other', engine_version: process.versions.electron },
+  screen: {
+    width: Math.round(display.size.width * display.scaleFactor),
+    height: Math.round(display.size.height * display.scaleFactor),
+    dpi: Math.round(display.scaleFactor * 96),
+    refresh_rate: display.displayFrequency,
+  },
+});
+```
+
+`width` and `height` are integers 1 to 100000. The SDK rounds `dpi` to an
+integer (1 to 10000) and `refresh_rate` to two decimals (1 to 1000 Hz). It
+drops a value outside these ranges with one warning and keeps the other values.
+
+The SDK has no hook that changes an event before it is sent. A per-call
+`context` can set only `app` and `locale`: it cannot change `utc_offset`,
+`system` or `screen`. Server mode sends none of the device fields.
+
 ## Traits
 
 `traits()` sets traits on a player, with or without a user ID. Without

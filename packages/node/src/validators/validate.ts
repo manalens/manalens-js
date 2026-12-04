@@ -6,7 +6,7 @@
 
 import { isIP } from 'node:net';
 import { isNonEmptyString, isObject, isOneOf, isString, isUUID } from './checks.js';
-import { APP_DEVICES, APP_ENGINES, APP_PLATFORMS, APP_STOREFRONTS, BROWSERS, DEVICES, OSES, type Mode, type WireEvent } from '../types/index.js';
+import { APP_DEVICES, APP_ENGINES, APP_PLATFORMS, APP_STOREFRONTS, BROWSERS, CPU_ARCHITECTURES, DEVICES, GRAPHICS_APIS, OSES, type Mode, type WireEvent } from '../types/index.js';
 
 export class ValidationError extends Error {
   constructor(
@@ -33,6 +33,7 @@ export const LIMITS = {
   pageUrl: 2048,
   appVersion: 32,
   build: 64,
+  engineVersion: 32,
 } as const;
 
 /** Collector limits on `original_timestamp`. */
@@ -42,6 +43,11 @@ export const SERVER_EVENT_FUTURE_SKEW_MS = 5 * 60_000;
 
 const SESSION_ID = /^[A-Za-z0-9_.:-]+$/;
 const APP_LABEL = /^[A-Za-z0-9._+\- ]+$/;
+/** `context.app.store_app_id`: the Steam App ID, 1 to 10 digits (P-2905). */
+export const STORE_APP_ID = /^[0-9]{1,10}$/;
+const OS_VERSION = /^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$/;
+/** A model name: no control characters. */
+const MODEL_NAME = /^[^\u0000-\u001f\u007f]+$/;
 
 function fail(field: string, reason: string): never {
   throw new ValidationError(field, reason);
@@ -74,16 +80,59 @@ export function checkProperties(field: string, value: unknown): void {
 export function checkApp(value: unknown, field = 'context.app'): void {
   if (!isObject(value)) fail(field, 'must be an object');
   for (const key of Object.keys(value)) {
-    if (!['platform', 'storefront', 'app_version', 'build', 'engine', 'device'].includes(key)) fail(`${field}.${key}`, 'is not a known key');
+    if (!['platform', 'storefront', 'app_version', 'build', 'engine', 'device', 'store_app_id', 'engine_version'].includes(key)) fail(`${field}.${key}`, 'is not a known key');
   }
   if (!isOneOf(value.platform, APP_PLATFORMS)) fail(`${field}.platform`, `must be one of ${APP_PLATFORMS.join(', ')}`);
   if (value.storefront !== undefined && !isOneOf(value.storefront, APP_STOREFRONTS)) fail(`${field}.storefront`, `must be one of ${APP_STOREFRONTS.join(', ')}`);
   if (value.engine !== undefined && !isOneOf(value.engine, APP_ENGINES)) fail(`${field}.engine`, `must be one of ${APP_ENGINES.join(', ')}`);
   if (value.device !== undefined && !isOneOf(value.device, APP_DEVICES)) fail(`${field}.device`, `must be one of ${APP_DEVICES.join(', ')}`);
-  for (const [key, max] of [['app_version', LIMITS.appVersion], ['build', LIMITS.build]] as const) {
+  if (value.store_app_id !== undefined && (!isString(value.store_app_id) || !STORE_APP_ID.test(value.store_app_id))) fail(`${field}.store_app_id`, 'must be the Steam App ID: 1 to 10 digits');
+  for (const [key, max] of [['app_version', LIMITS.appVersion], ['build', LIMITS.build], ['engine_version', LIMITS.engineVersion]] as const) {
     const item = value[key];
     if (item === undefined) continue;
     if (!isString(item) || item.length < 1 || item.length > max || !APP_LABEL.test(item)) fail(`${field}.${key}`, `must be 1 to ${max} printable characters (letters, digits, . _ + - and space)`);
+  }
+}
+
+function checkInteger(field: string, value: unknown, min: number, max: number): void {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) fail(field, `must be an integer ${min} to ${max}`);
+}
+
+function checkModelName(field: string, value: unknown, max: number): void {
+  if (!isString(value) || value.length < 1 || value.length > max || !MODEL_NAME.test(value)) fail(field, `must be 1 to ${max} characters without control characters`);
+}
+
+/** `context.screen` (strict: the collector's keys only). */
+export function checkScreen(value: unknown): void {
+  if (!isObject(value)) fail('context.screen', 'must be an object');
+  for (const [key, item] of Object.entries(value)) {
+    const field = `context.screen.${key}`;
+    switch (key) {
+      case 'width': case 'height': case 'viewport_width': case 'viewport_height': checkInteger(field, item, 1, 100000); break;
+      case 'dpi': checkInteger(field, item, 1, 10000); break;
+      case 'density': if (typeof item !== 'number' || !Number.isFinite(item) || item < 0.25 || item > 16) fail(field, 'must be a number 0.25 to 16'); break;
+      case 'refresh_rate': if (typeof item !== 'number' || !Number.isFinite(item) || item < 1 || item > 1000) fail(field, 'must be a number 1 to 1000'); break;
+      default: fail(field, 'is not a known key');
+    }
+  }
+}
+
+/** `context.system` (strict: the collector's keys only). */
+export function checkSystem(value: unknown): void {
+  if (!isObject(value)) fail('context.system', 'must be an object');
+  for (const [key, item] of Object.entries(value)) {
+    const field = `context.system.${key}`;
+    switch (key) {
+      case 'os_version': if (!isString(item) || !OS_VERSION.test(item)) fail(field, 'must be a numeric version such as 10.0.22631'); break;
+      case 'cpu': case 'gpu': checkModelName(field, item, 128); break;
+      case 'gpu_driver': case 'device_model': checkModelName(field, item, 64); break;
+      case 'cpu_arch': if (!isOneOf(item, CPU_ARCHITECTURES)) fail(field, `must be one of ${CPU_ARCHITECTURES.join(', ')}`); break;
+      case 'graphics_api': if (!isOneOf(item, GRAPHICS_APIS)) fail(field, `must be one of ${GRAPHICS_APIS.join(', ')}`); break;
+      case 'cpu_cores': checkInteger(field, item, 1, 1024); break;
+      case 'memory_mb': checkInteger(field, item, 1, 16777216); break;
+      case 'vram_mb': checkInteger(field, item, 1, 1048576); break;
+      default: fail(field, 'is not a known key');
+    }
   }
 }
 
@@ -173,10 +222,13 @@ export function validateAppEvent(event: WireEvent, now = Date.now()): void {
   const context = event.context;
   if (!isObject(context)) fail('context', 'must be an object');
   for (const key of Object.keys(context)) {
-    if (!['app', 'locale', 'library_name', 'library_version'].includes(key)) fail(`context.${key}`, 'is not a known key');
+    if (!['app', 'locale', 'library_name', 'library_version', 'utc_offset', 'screen', 'system'].includes(key)) fail(`context.${key}`, 'is not a known key');
   }
   checkApp(context.app);
   if (context.locale !== undefined) checkString('context.locale', context.locale, LIMITS.locale);
+  if (context.utc_offset !== undefined) checkInteger('context.utc_offset', context.utc_offset, -720, 840);
+  if (context.screen !== undefined) checkScreen(context.screen);
+  if (context.system !== undefined) checkSystem(context.system);
   if (context.library_name !== undefined) checkString('context.library_name', context.library_name, 64);
   if (context.library_version !== undefined) checkString('context.library_version', context.library_version, 32);
 }

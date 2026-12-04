@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { Manalens, sdkCookieName, SDK_COOKIES, anonymousIdCookie, ensureAnonymousId, ANONYMOUS_ID_MAX_AGE_SECONDS, SDK_VERSION, APP_PLATFORMS, APP_STOREFRONTS, APP_ENGINES, APP_DEVICES } from '../dist/esm/index.js';
 import { retryDelay, parseRetryAfter, isRetryableStatus, refusedEvents } from '../dist/esm/queue/index.js';
 import { isWellFormedKey, keyChecksum } from '../dist/esm/utils/keys.js';
+import { setSystemInfoReader, systemInfo, osVersion, cleanText, cleanScreen, utcOffset } from '../dist/esm/device.js';
 
 const contract = JSON.parse(readFileSync(new URL('./fixtures/collector-contract.json', import.meta.url), 'utf8'));
 const contractKey = prefix => contract.keys.find(entry => entry.well_formed && entry.key.startsWith(prefix)).key;
@@ -18,7 +19,12 @@ const PUBLISHABLE = contractKey('mana_pk_');
 const API_KEY = contractKey('mana_api_');
 /** An old publishable key (no checksum, P-2609): refused in every mode. */
 const OLD_KEY = 'ua_' + 'c'.repeat(32);
-const LIBRARY = { library_name: '@manalens/node', library_version: SDK_VERSION };
+const LIBRARY = { library_name: 'Manalens Node SDK', library_version: SDK_VERSION };
+/** The fixed device details of the request fixtures (sdks/SPEC.md "Device details", Rules). */
+const SPEC_SYSTEM = { os_version: '10.0.22631', cpu: 'AMD Ryzen 7 5800X 8-Core Processor', cpu_arch: 'x64', cpu_cores: 16, memory_mb: 32768, gpu: 'NVIDIA GeForce RTX 3060', gpu_driver: '560.94', vram_mb: 12288, graphics_api: 'd3d12' };
+const SPEC_SCREEN = { width: 1920, height: 1080, dpi: 96, refresh_rate: 144 };
+// Every app mode client in these tests gets the fixed system details, not the test machine's.
+setSystemInfoReader(() => SPEC_SYSTEM);
 
 /** The fields the collector knows, by channel: the union of the contract's request fixtures. */
 const knownFields = Object.fromEntries(Object.entries(contract.requests).map(([channel, { body }]) => [channel, {
@@ -137,7 +143,7 @@ test('app mode events match the collector schema', async () => {
   assert.equal(first.version, SDK_VERSION);
   assert.deepEqual(first.context.app, app);
   assert.equal(first.context.locale, 'en');
-  assert.equal(first.context.library_name, '@manalens/node');
+  assert.equal(first.context.library_name, 'Manalens Node SDK');
   assert.equal(first.context.library_version, SDK_VERSION);
   assert.equal(first.anonymous_id, analytics.getAnonymousId());
   assert.equal(second.anonymous_id, first.anonymous_id, 'one anonymous_id per process');
@@ -445,6 +451,10 @@ test('shutdown gives up after its timeout', async () => {
 });
 
 test('contract: the SDK sends the request fixtures', async () => {
+  // The app fixture has utc_offset 480 (UTC+8, no daylight saving time).
+  const tz = process.env.TZ;
+  process.env.TZ = 'Asia/Singapore';
+  try {
   for (const [channel, spec] of Object.entries(contract.requests)) {
     const { analytics, calls } = client(channel === 'server' ? SECRET : PUBLISHABLE, spec.options);
     const before = Date.now();
@@ -459,6 +469,9 @@ test('contract: the SDK sends the request fixtures', async () => {
     const expected = JSON.parse(JSON.stringify(spec.body).replaceAll('{{sdk_version}}', SDK_VERSION));
     for (const [index, event] of expected.events.entries()) event.original_timestamp = sent.events[index].original_timestamp;
     assert.deepEqual(sent, expected, channel);
+  }
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
   }
 });
 
@@ -507,7 +520,7 @@ test('contract: property limits match the collector (P-2700)', async () => {
 test('SDK_VERSION equals package.json version', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(SDK_VERSION, pkg.version);
-  assert.equal(pkg.name, LIBRARY.library_name);
+  assert.equal(pkg.name, '@manalens/node');
 });
 
 test('traits: server mode sends a traits event with an anonymous ID or a user ID, protected traits included (P-2814)', async () => {
@@ -745,4 +758,184 @@ test('@manalens/node/cookies: the cookie helpers without the SDK, with no node: 
     const code = readFileSync(new URL(`../dist/esm/${file}`, import.meta.url), 'utf8');
     assert.ok(!/from ['"]node:|require\(['"]node:/.test(code), file);
   }
+});
+
+test('device details: app mode sends context.system and context.screen on every event, server mode does not', async () => {
+  const { analytics, calls, logs } = client(PUBLISHABLE, { mode: 'app', app, screen: SPEC_SCREEN });
+  analytics.track({ event: 'a' });
+  analytics.identify({ userId: 'u1' });
+  analytics.traits({ traits: { level: 1 } });
+  await analytics.flush();
+  assertCollectorAccepts(calls[0].body);
+  for (const event of calls[0].body.events) {
+    assert.deepEqual(event.context.system, SPEC_SYSTEM);
+    assert.deepEqual(event.context.screen, SPEC_SCREEN);
+    assert.equal(event.context.library_name, 'Manalens Node SDK');
+  }
+  assert.equal(logs.length, 0);
+  const server = client(SECRET, { app, screen: SPEC_SCREEN });
+  server.analytics.track({ event: 'a', userId: 'u1' });
+  await server.analytics.flush();
+  assert.deepEqual(server.calls[0].body.events[0].context, { app, ...LIBRARY });
+});
+
+test('device details: the system details are read once, at construction', async () => {
+  let reads = 0;
+  setSystemInfoReader(() => { reads++; return { cpu_cores: 8 }; });
+  try {
+    const { analytics, calls } = client(PUBLISHABLE, { mode: 'app', app });
+    analytics.track({ event: 'a' });
+    analytics.track({ event: 'b' });
+    await analytics.flush();
+    assert.equal(reads, 1);
+    assert.deepEqual(calls[0].body.events.map(event => event.context.system), [{ cpu_cores: 8 }, { cpu_cores: 8 }]);
+    // An empty object or a reader that throws: no context.system, and the events are sent.
+    setSystemInfoReader(() => ({}));
+    const empty = client(PUBLISHABLE, { mode: 'app', app });
+    empty.analytics.track({ event: 'a' });
+    await empty.analytics.flush();
+    assert.equal(empty.calls[0].body.events[0].context.system, undefined);
+    assert.equal(empty.calls[0].body.events[0].context.screen, undefined, 'no screen without the option');
+    setSystemInfoReader(() => { throw new Error('boom'); });
+    const broken = client(PUBLISHABLE, { mode: 'app', app });
+    broken.analytics.track({ event: 'a' });
+    await broken.analytics.flush();
+    assert.equal(broken.calls[0].body.events[0].context.system, undefined);
+  } finally {
+    setSystemInfoReader(() => SPEC_SYSTEM);
+  }
+});
+
+test('device details: the reader of this machine gives values the collector accepts', async () => {
+  setSystemInfoReader();
+  try {
+    const { analytics, calls } = client(PUBLISHABLE, { mode: 'app', app });
+    analytics.track({ event: 'a' });
+    await analytics.flush();
+    const system = calls[0].body.events[0].context.system;
+    assert.ok(system, 'context.system is sent');
+    assert.ok(['x64', 'x86', 'arm64', 'arm', 'other'].includes(system.cpu_arch));
+    assert.ok(Number.isInteger(system.cpu_cores) && system.cpu_cores >= 1);
+    assert.ok(Number.isInteger(system.memory_mb) && system.memory_mb >= 1);
+    if (['win32', 'linux', 'darwin'].includes(process.platform)) assert.match(system.os_version, /^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$/);
+    for (const key of ['gpu', 'graphics_api', 'gpu_driver', 'vram_mb']) assert.equal(system[key], undefined, `${key} is not read`);
+  } finally {
+    setSystemInfoReader(() => SPEC_SYSTEM);
+  }
+});
+
+test('device details: OS version rules', () => {
+  assert.equal(osVersion({ platform: 'win32', release: '10.0.22631' }), '10.0.22631');
+  assert.equal(osVersion({ platform: 'win32', release: '10.0.26100.2033' }), '10.0.26100');
+  assert.equal(osVersion({ platform: 'linux', release: '6.5.0-41-generic' }), '6.5.0');
+  assert.equal(osVersion({ platform: 'linux', release: '5.15.153.1-microsoft-standard-WSL2' }), '5.15.153.1');
+  assert.equal(osVersion({ platform: 'darwin', release: '23.5.0', macVersion: '14.5' }), '14.5', 'macOS: ProductVersion, not the Darwin version');
+  assert.equal(osVersion({ platform: 'darwin', release: '23.5.0' }), undefined, 'macOS without SystemVersion.plist');
+  assert.equal(osVersion({ platform: 'darwin', release: '23.5.0', macVersion: '14.5 beta' }), undefined);
+  assert.equal(osVersion({ platform: 'freebsd', release: '14.0-RELEASE' }), undefined);
+  assert.equal(osVersion({ platform: 'linux', release: 'generic' }), undefined);
+  assert.equal(osVersion({ platform: 'linux', release: '1234567.1' }), undefined, 'over 6 digits');
+});
+
+test('device details: system values from the raw values', () => {
+  const base = { platform: 'linux', release: '6.5.0-41-generic', arch: 'x64', cpuModel: 'AMD Ryzen 7 5800X 8-Core Processor', cores: 16, totalMemory: 32 * 1024 * 1048576 + 5 };
+  assert.deepEqual(systemInfo(base), { os_version: '6.5.0', cpu: 'AMD Ryzen 7 5800X 8-Core Processor', cpu_arch: 'x64', cpu_cores: 16, memory_mb: 32768 });
+  const arch = value => systemInfo({ ...base, arch: value }).cpu_arch;
+  assert.deepEqual(['x64', 'ia32', 'arm64', 'arm', 'riscv64', 'ppc64'].map(arch), ['x64', 'x86', 'arm64', 'arm', 'other', 'other']);
+  assert.equal(systemInfo({ ...base, cpuModel: '\tIntel(R) Core(TM)\ni7\u0000 ' }).cpu, 'Intel(R) Core(TM) i7');
+  assert.equal(systemInfo({ ...base, cpuModel: 'x'.repeat(200) }).cpu.length, 128);
+  assert.equal(systemInfo({ ...base, cpuModel: ' \n ' }).cpu, undefined);
+  assert.equal(systemInfo({ ...base, cpuModel: undefined }).cpu, undefined);
+  assert.equal(systemInfo({ ...base, cores: 0 }).cpu_cores, undefined);
+  assert.equal(systemInfo({ ...base, cores: 1025 }).cpu_cores, undefined);
+  assert.equal(systemInfo({ ...base, totalMemory: 1000 }).memory_mb, undefined);
+  assert.equal(systemInfo({ ...base, totalMemory: 16777217 * 1048576 }).memory_mb, undefined);
+  assert.equal(cleanText(42, 10), undefined);
+});
+
+test('device details: the screen option', async () => {
+  assert.deepEqual(cleanScreen({ width: 2560, height: 1440, dpi: 120.4, refresh_rate: 59.9401 }), { screen: { width: 2560, height: 1440, dpi: 120, refresh_rate: 59.94 }, dropped: [] });
+  assert.deepEqual(cleanScreen(undefined), { dropped: [] });
+  assert.deepEqual(cleanScreen({ width: 0, height: 1080.5, refresh_rate: 0, dpi: Number.NaN, density: 2 }), { screen: undefined, dropped: ['screen.width', 'screen.height', 'screen.refresh_rate', 'screen.dpi', 'screen.density'] });
+  assert.deepEqual(cleanScreen('1920x1080'), { dropped: ['screen'] });
+  const { analytics, calls, logs } = client(PUBLISHABLE, { mode: 'app', app, screen: { width: 1920, height: 1080, refresh_rate: 0 } });
+  analytics.track({ event: 'a' });
+  analytics.track({ event: 'b' });
+  await analytics.flush();
+  assert.deepEqual(calls[0].body.events.map(event => event.context.screen), [{ width: 1920, height: 1080 }, { width: 1920, height: 1080 }]);
+  assert.equal(logs.filter(m => /screen\.refresh_rate/.test(m)).length, 1, 'one warning');
+  assertCollectorAccepts(calls[0].body);
+});
+
+test('utc_offset: app mode sends the clock offset of each event, the web SDK format', async t => {
+  assert.deepEqual(utcOffset({ getTimezoneOffset: () => -480 }), { utc_offset: 480 });
+  assert.deepEqual(utcOffset({ getTimezoneOffset: () => 300 }), { utc_offset: -300 });
+  assert.deepEqual(utcOffset({ getTimezoneOffset: () => -330 }), { utc_offset: 330 });
+  assert.deepEqual(utcOffset({ getTimezoneOffset: () => -900 }), {});
+  assert.deepEqual(utcOffset({ getTimezoneOffset: () => Number.NaN }), {});
+  const tz = process.env.TZ;
+  try {
+    process.env.TZ = 'America/New_York';
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-01T12:00:00Z') });
+    const { analytics, calls } = client(PUBLISHABLE, { mode: 'app', app });
+    analytics.track({ event: 'winter' });
+    t.mock.timers.setTime(Date.parse('2026-03-09T12:00:00Z'));
+    analytics.track({ event: 'summer' });
+    t.mock.timers.reset();
+    await analytics.flush();
+    assert.deepEqual(calls[0].body.events.map(event => event.context.utc_offset), [-300, -240], 'computed per event (daylight saving time starts on 2026-03-08)');
+    const server = client(SECRET);
+    server.analytics.track({ event: 'a', userId: 'u1' });
+    await server.analytics.flush();
+    assert.equal(server.calls[0].body.events[0].context.utc_offset, undefined, 'server mode does not send it');
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+  }
+});
+
+test('app.store_app_id and app.engine_version (P-2905, P-3027)', async () => {
+  const { analytics, calls, logs } = client(PUBLISHABLE, { mode: 'app', app: { platform: 'windows', storefront: 'steam', store_app_id: 480, engine: 'other', engine_version: '33.2.1' } });
+  analytics.track({ event: 'a' });
+  analytics.track({ event: 'b', context: { app: { platform: 'windows', store_app_id: '2' } } });
+  analytics.track({ event: 'c', context: { app: { platform: 'windows', store_app_id: 'abc', build: '7' } } });
+  analytics.track({ event: 'd', context: { app: { platform: 'windows', store_app_id: '12345678901' } } });
+  analytics.track({ event: 'e', context: { app: { platform: 'windows', engine_version: 'bad/version' } } });
+  await analytics.flush();
+  assertCollectorAccepts(calls[0].body);
+  const sent = calls[0].body.events;
+  assert.deepEqual(sent.map(event => event.event), ['a', 'b', 'c', 'd'], 'a bad engine_version drops the event');
+  assert.deepEqual(sent[0].context.app, { platform: 'windows', storefront: 'steam', store_app_id: '480', engine: 'other', engine_version: '33.2.1' });
+  assert.deepEqual(sent[1].context.app, { platform: 'windows', store_app_id: '2' });
+  assert.deepEqual(sent[2].context.app, { platform: 'windows', build: '7' }, 'a bad store_app_id is dropped, the event is kept');
+  assert.deepEqual(sent[3].context.app, { platform: 'windows' });
+  assert.equal(logs.filter(m => /store_app_id is ignored/.test(m)).length, 1, 'one warning');
+  const bad = client(PUBLISHABLE, { mode: 'app', app: { platform: 'linux', store_app_id: -1 } });
+  bad.analytics.track({ event: 'a' });
+  await bad.analytics.flush();
+  assert.deepEqual(bad.calls[0].body.events[0].context.app, { platform: 'linux' });
+  assert.ok(bad.logs.some(m => /store_app_id is ignored/.test(m)));
+  assert.throws(() => new Manalens(PUBLISHABLE, { endpoint: ENDPOINT, mode: 'app', app: { platform: 'linux', engine_version: 'x'.repeat(33) } }), /engine_version/);
+});
+
+test('validator: app mode context keys, screen and system are strict', async () => {
+  const { validateAppEvent, ValidationError } = await import('../dist/esm/validators/validate.js');
+  const event = context => ({ type: 'track', channel: 'app', event: 'a', message_id: '33333333-3333-4333-8333-333333333333', original_timestamp: new Date().toISOString(), version: SDK_VERSION, anonymous_id: ANON, session_id: '22222222-2222-4222-8222-222222222222', context: { app: { platform: 'windows' }, ...context } });
+  const accepts = context => { try { validateAppEvent(event(context)); return true; } catch (error) { assert.ok(error instanceof ValidationError); return false; } };
+  assert.ok(accepts({ utc_offset: 480, screen: SPEC_SCREEN, system: SPEC_SYSTEM }));
+  assert.ok(accepts({ screen: { density: 2, viewport_width: 800, viewport_height: 600 } }));
+  assert.ok(!accepts({ utc_offset: 841 }));
+  assert.ok(!accepts({ utc_offset: 1.5 }));
+  assert.ok(!accepts({ timezone: 'Asia/Singapore' }));
+  assert.ok(!accepts({ screen: { width: 1920, depth: 24 } }));
+  assert.ok(!accepts({ screen: { width: 100001 } }));
+  assert.ok(!accepts({ screen: { refresh_rate: 0.5 } }));
+  assert.ok(!accepts({ system: { serial: 'x' } }));
+  assert.ok(!accepts({ system: { os_version: '10.0.22631 Pro' } }));
+  assert.ok(!accepts({ system: { cpu: 'a\nb' } }));
+  assert.ok(!accepts({ system: { cpu: '' } }));
+  assert.ok(!accepts({ system: { cpu_arch: 'amd64' } }));
+  assert.ok(!accepts({ system: { memory_mb: 0 } }));
+  assert.ok(!accepts({ system: { memory_gb: 16 } }));
+  assert.ok(!accepts({ system: { graphics_api: 'glide' } }));
+  assert.ok(!accepts({ system: [] }));
 });
