@@ -1,5 +1,11 @@
 # @manalens/web
 
+## 0.18.0
+
+### Minor Changes
+
+- c5603c9: Detect automated browsers (navigator.webdriver from Selenium, Puppeteer or Playwright, PhantomJS, Nightmare, Cypress) and send their events with `context.automation: 'detected'`, so the ingestion API drops them as bots. The new `allowAutomation` option (`data-allow-automation="true"` on the snippet) sends `'allowed'` instead, which keeps the events of your own end-to-end tests, even with a HeadlessChrome user agent. Needs the matching ingestion API release (manalens P-2976), which accepts the new field.
+
 ## 0.17.0
 
 Released 2026-12-03.
