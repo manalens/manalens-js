@@ -605,8 +605,9 @@ them.
 
 Your own end-to-end tests run in an automated browser, so their events are
 dropped as well. To see them, set `allowAutomation: true` (snippet:
-`data-allow-automation="true"`) in the build that your tests load. Do not set
-it on your live site.
+`data-allow-automation="true"`) in the build that your tests load. It keeps
+automated browsers only: crawlers such as Googlebot are still dropped. Do not
+set it on your live site.
 ## Optional consent mode
 
 Default behaviour is the persistent first-party ID above. EU sites, or any site
