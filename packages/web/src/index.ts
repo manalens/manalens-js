@@ -2,7 +2,7 @@ import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
 import { DeviceSystem } from './device';
 import { automatedBrowser } from './automation';
-import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readOptOut, readSessionId, type ServerCookie, readUserId, touchSession, writeOptOut, writeUserId } from './identity';
+import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readConsent, readOptOut, readSessionId, type ServerCookie, readUserId, touchSession, writeConsent, writeOptOut, writeUserId } from './identity';
 import { IDENTITY_KEYS, isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
 import { BREADCRUMBS, cleanFile, cleanMessage, ErrorLimiter, errorProperties, firstFrame, type ErrorInput, type TrackErrorOptions } from './errors';
 import { HANG_THRESHOLD_MS, HangWatchdog, hangPlace, MAX_HANG_THRESHOLD_MS, MIN_HANG_THRESHOLD_MS, type Hang } from './hang';
@@ -12,7 +12,7 @@ import { hostExcluded, pathExcluded, timezoneExcluded, type TrackingOptions } fr
 import { Logger } from './logger';
 import type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, Traits } from './types';
 import { resolveAppInfo, type AppInfo } from './app';
-import { clickedHref, STORE_CLICK_EVENT, storeLink } from './store-links';
+import { clickedLink, linkText, OUTBOUND_CLICK_EVENT, outboundLink, STORE_CLICK_EVENT, storeLink } from './store-links';
 
 /** Sent as context.library_name / library_version, like Formo's Web SDK. Keep in sync with package.json. */
 export const LIBRARY_NAME = 'Manalens Web SDK';
@@ -26,8 +26,8 @@ export type { AppInfo, AppOptions } from './app';
 export { appPlatforms, appStorefronts, appEngines } from './app';
 export type { TrackErrorOptions, ErrorSeverity } from './errors';
 export { errorSeverities, errorFingerprint } from './errors';
-export type { Store, StoreLink } from './store-links';
-export { STORE_CLICK_EVENT, storeLink } from './store-links';
+export type { OutboundLink, Store, StoreLink } from './store-links';
+export { OUTBOUND_CLICK_EVENT, outboundLink, STORE_CLICK_EVENT, storeLink } from './store-links';
 
 /** The publishable key prefix; secret keys (`mana_sk_`) and API keys (`mana_api_`) never go in browser code. */
 const PUBLISHABLE_KEY_PREFIX = 'mana_pk_';
@@ -60,7 +60,7 @@ function resolvePublishableKey(options: Pick<AnalyticsOptions, 'publishableKey'>
   return key;
 }
 
-type ResolvedOptions = Omit<AnalyticsOptions, 'tracking' | 'game' | 'persistQueue' | 'hangThresholdMs'> & { publishableKey: string; endpoint: string; tracking?: TrackingOptions } & Required<Pick<AnalyticsOptions, 'autoPageviews' | 'storeClicks' | 'batchSize' | 'flushIntervalMs' | 'disabled' | 'crossSubdomainCookies' | 'retryCount' | 'maxQueueSize'>>;
+type ResolvedOptions = Omit<AnalyticsOptions, 'tracking' | 'game' | 'persistQueue' | 'hangThresholdMs'> & { publishableKey: string; endpoint: string; tracking?: TrackingOptions } & Required<Pick<AnalyticsOptions, 'autoPageviews' | 'storeClicks' | 'outboundClicks' | 'batchSize' | 'flushIntervalMs' | 'disabled' | 'crossSubdomainCookies' | 'retryCount' | 'maxQueueSize'>>;
 
 /** Queue limits, as in getformo/sdk's EventQueue. */
 const MAX_QUEUE_BYTES = 500 * 1024;
@@ -85,8 +85,8 @@ const POPSTATE_MAX_WAIT_MS = 1000;
  * the headers and for keepalive requests of other scripts.
  */
 const KEEPALIVE_MAX_BYTES = 60_000;
-/** A second click on the same store link within this time is the same click. */
-const STORE_CLICK_REPEAT_MS = 1000;
+/** A second click on the same store or outbound link within this time is the same click. */
+const LINK_CLICK_REPEAT_MS = 1000;
 /** The default timeout of shutdown(), as the game SDKs on quit: session_end, then send for at most 2 s. */
 const SHUTDOWN_TIMEOUT_MS = 2000;
 
@@ -171,7 +171,7 @@ export class Analytics {
   private warnedProtectedTraits = false;
   /** Cross-domain tracking: the anonymous ID from `mn_aid`, sent as an `alias` event once identity is allowed. */
   private pendingAlias?: string;
-  private readonly keys: { anonymousId: string; sessionId: string; userId: string; optOut: string; firstOpen: string; gameState: string; queue: string };
+  private readonly keys: { anonymousId: string; sessionId: string; userId: string; optOut: string; consent: string; firstOpen: string; version: string; gameState: string; queue: string };
   /** Game mode (P-2800): game_open, sessions and errors. Only with a valid app option. */
   private readonly game: boolean;
   /** context.system (P-3031): the client hints, and the game mode values. Made in start(). */
@@ -225,12 +225,12 @@ export class Analytics {
     this.saveTab();
     if (document.visibilityState === 'hidden') { this.sendPendingPage(); void this.flush(true); }
   };
-  /** The last store click (its URL and time): a second click on the same link within STORE_CLICK_REPEAT_MS is not sent. */
-  private lastStoreClick?: { url: string; at: number };
+  /** The last store or outbound click (its event, URL and time): a second click on the same link within LINK_CLICK_REPEAT_MS is not sent. */
+  private lastLinkClick?: { event: string; url: string; at: number };
   /** `click` covers a left click, a click with a modifier key, and Enter on a focused link. */
-  private readonly onClick = (event: Event) => { if ((event as MouseEvent).button === 0 || (event as MouseEvent).button === undefined) this.captureStoreClick(event); };
+  private readonly onClick = (event: Event) => { if ((event as MouseEvent).button === 0 || (event as MouseEvent).button === undefined) this.captureLinkClick(event); };
   /** `auxclick` with the middle button: open in a new tab. */
-  private readonly onAuxClick = (event: Event) => { if ((event as MouseEvent).button === 1) this.captureStoreClick(event); };
+  private readonly onAuxClick = (event: Event) => { if ((event as MouseEvent).button === 1) this.captureLinkClick(event); };
   /** `manalens:navigate`: the app says the new page is ready, so send at once. */
   private readonly onNavigation = () => { this.page(); };
   /**
@@ -308,6 +308,7 @@ export class Analytics {
       publishableKey,
       crossSubdomainCookies: options.crossSubdomainCookies !== false,
       storeClicks: options.storeClicks !== false,
+      outboundClicks: options.outboundClicks !== false,
       // Default 30; the collector refuses a batch of more than 50 events.
       batchSize: clamp(options.batchSize, 1, 50, 30),
       retryCount: clamp(options.retryCount, 0, 10, 3),
@@ -315,7 +316,7 @@ export class Analytics {
     };
     // Identity has fixed names shared by every project on the domain; local state is per project (P-3025).
     const key = (name: string) => storageKey(this.options.publishableKey, name);
-    this.keys = { ...IDENTITY_KEYS, firstOpen: key('first_open'), gameState: key('game_state'), queue: key('queue') };
+    this.keys = { ...IDENTITY_KEYS, firstOpen: key('first_open'), version: key('version'), gameState: key('game_state'), queue: key('queue') };
     // The queue's localStorage key is also the name of its IndexedDB database.
     if (persistQueue === true && this.app) this.persist = new PersistentQueue(this.keys.queue);
     let loggedNoServerCookie = false;
@@ -344,7 +345,14 @@ export class Analytics {
     // An excluded timezone is visitor-level: nothing is sent, nothing stored,
     // and an existing identity is deleted (deletion needs no consent).
     this.timezoneExcluded = timezoneExcluded(this.options.tracking?.excludeTimezones);
-    if (this.timezoneExcluded) { this.clearIdentityStorage(); void this.persist?.clear(); removeLocal(this.keys.firstOpen); this.pendingAlias = undefined; this.logger.log('info', 'Excluded timezone: nothing is sent'); return; }
+    if (this.timezoneExcluded) { this.clearIdentityStorage(); void this.persist?.clear(); removeLocal(this.keys.firstOpen); removeLocal(this.keys.version); this.pendingAlias = undefined; this.logger.log('info', 'Excluded timezone: nothing is sent'); return; }
+    // Consent mode: a consent that setConsent(true) saved on an earlier load
+    // (P-2980). Global Privacy Control wins over a saved consent; a call to
+    // setConsent(true) on this load still grants.
+    if (this.options.requireConsent && !this.optedOut && readConsent(this.keys.consent)) {
+      if (globalPrivacyControl()) this.logger.log('info', 'Global Privacy Control is on: the saved consent is not used');
+      else this.consent = true;
+    }
     // On an excluded host or path, no identity is written until an allowed page.
     if (this.identityAllowed() && !this.pageExcluded()) this.loadIdentity();
     // Record the landing page's acquisition touch before any navigation
@@ -357,7 +365,7 @@ export class Analytics {
     window.addEventListener('pageshow', this.onPageShow);
     document.addEventListener?.('visibilitychange', this.onVisibilityChange);
     // Capture phase: a click handler of the site that stops the event does not hide the click.
-    if (this.options.storeClicks) {
+    if (this.options.storeClicks || this.options.outboundClicks) {
       document.addEventListener?.('click', this.onClick, true);
       document.addEventListener?.('auxclick', this.onAuxClick, true);
     }
@@ -540,9 +548,13 @@ export class Analytics {
 
   /**
    * Consent mode (`requireConsent: true`): `setConsent(true)` starts the
-   * persistent identity; `setConsent(false)` clears all identity storage and
-   * strips identity from queued events. Events without consent carry no
-   * anonymous_id, session_id or user_id. Also works without requireConsent.
+   * persistent identity and saves the consent (`mn_consent`, one year), so
+   * later page loads start with consent; with Global Privacy Control on, a
+   * saved consent is not used. `setConsent(false)` deletes the saved consent,
+   * clears all identity storage and strips identity from queued events.
+   * Events without consent carry no anonymous_id, session_id or user_id.
+   * Also works without requireConsent (then nothing is saved). It does not
+   * lift an optOut(): only optIn() does.
    */
   setConsent(granted: boolean): void {
     if (!granted) this.identityGeneration++;
@@ -550,6 +562,8 @@ export class Analytics {
     if (granted && !this.identityAllowed()) this.breadcrumbs = [];
     this.consent = granted;
     if (typeof window === 'undefined' || this.options.disabled) return;
+    if (!granted) writeConsent(this.keys.consent, false, this.options.crossSubdomainCookies);
+    else if (this.options.requireConsent && this.active()) writeConsent(this.keys.consent, true, this.options.crossSubdomainCookies);
     if (granted) {
       this.loadIdentity();
       this.restorePersisted();
@@ -602,8 +616,13 @@ export class Analytics {
     clearSessionId(this.keys.sessionId);
   }
 
-  /** Stop tracking this browser, drop queued events and forget its identity. Persists across page loads. */
+  /**
+   * setConsent(false), and more: stop all tracking of this browser (also the
+   * events without identity), drop queued events and forget its identity. The
+   * opt-out persists across page loads (`mn_opt_out`) until optIn().
+   */
   optOut(): void {
+    this.setConsent(false);
     this.identityGeneration++;
     this.optOutGeneration++;
     this.pending = [];
@@ -616,7 +635,10 @@ export class Analytics {
     if (typeof window !== 'undefined' && !this.options.disabled) writeOptOut(this.keys.optOut, true, this.options.crossSubdomainCookies);
   }
 
-  /** Resume tracking after optOut(). A new anonymous ID is created. */
+  /**
+   * Remove the opt-out, then setConsent(true): tracking resumes with a new
+   * anonymous ID, and in consent mode the consent is granted and saved.
+   */
   optIn(): void {
     this.identityGeneration++;
     this.optedOut = false;
@@ -624,11 +646,8 @@ export class Analytics {
     this.userId = undefined;
     this.deferredIdentify = undefined;
     this.deferredTraits = undefined;
-    if (typeof window === 'undefined' || this.options.disabled) return;
-    writeOptOut(this.keys.optOut, false, this.options.crossSubdomainCookies);
-    if (this.identityAllowed() && !this.timezoneExcluded && !this.pageExcluded()) generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie);
-    this.restorePersisted();
-    this.startGame();
+    if (typeof window !== 'undefined' && !this.options.disabled) writeOptOut(this.keys.optOut, false, this.options.crossSubdomainCookies);
+    this.setConsent(true);
   }
 
   isOptedOut(): boolean { this.followSharedOptOut(); return this.optedOut; }
@@ -683,25 +702,42 @@ export class Analytics {
   }
 
   /**
-   * A click on a store page link (P-2903): `store_click` with `store`,
-   * `app_id` and `url`. It is queued like any event. When the click leaves
-   * the page, the `pagehide` keepalive send delivers it; a new tab (middle
-   * click, target=_blank) keeps the page, and the timer sends it. No send
-   * here: a keepalive fetch started in the click rejects in the page when it
-   * unloads, though the collector got it, and the batch then went again from
-   * the visibilitychange send (two identical requests in Chromium). Never throws.
+   * A click on a link (P-2903, P-2978). A store page link gives `store_click`
+   * with `store`, `app_id` and `url`. Another http(s) link to another site
+   * gives `outbound_click` with `url`, `domain` and `text` (not a store link,
+   * and not a cross-domain link with `mn_aid`). It is queued like any event.
+   * When the click leaves the page, the `pagehide` keepalive send delivers
+   * it; a new tab (middle click, target=_blank) keeps the page, and the timer
+   * sends it. No send here: a keepalive fetch started in the click rejects in
+   * the page when it unloads, though the collector got it, and the batch then
+   * went again from the visibilitychange send (two identical requests in
+   * Chromium). Never throws.
    */
-  private captureStoreClick(event: Event): void {
+  private captureLinkClick(event: Event): void {
     try {
       if (!this.active() || this.closing) return;
-      const href = clickedHref(event);
-      const link = href ? storeLink(href, typeof location === 'undefined' ? undefined : location.href) : null;
+      const link = clickedLink(event);
       if (!link) return;
+      const base = typeof location === 'undefined' ? undefined : location.href;
+      let name: string;
+      let properties: AnalyticsEvent['properties'];
+      const store = this.options.storeClicks ? storeLink(link.href, base) : null;
+      if (store) {
+        name = STORE_CLICK_EVENT;
+        properties = { store: store.store, app_id: store.app_id, url: store.url };
+      } else {
+        const outbound = this.options.outboundClicks ? outboundLink(link.href, base, typeof location === 'undefined' ? '' : location.hostname) : null;
+        if (!outbound) return;
+        const text = linkText(link.element);
+        name = OUTBOUND_CLICK_EVENT;
+        properties = { url: outbound.url, domain: outbound.domain, ...(text ? { text } : {}) };
+      }
       const now = Date.now();
+      const url = String(properties.url);
       // A double click is one click.
-      if (this.lastStoreClick?.url === link.url && now - this.lastStoreClick.at < STORE_CLICK_REPEAT_MS) return;
-      this.lastStoreClick = { url: link.url, at: now };
-      this.enqueue('track', STORE_CLICK_EVENT, { store: link.store, app_id: link.app_id, url: link.url });
+      if (this.lastLinkClick?.event === name && this.lastLinkClick.url === url && now - this.lastLinkClick.at < LINK_CLICK_REPEAT_MS) return;
+      this.lastLinkClick = { event: name, url, at: now };
+      this.enqueue('track', name, properties);
     } catch { /* Never break a click on the site. */ }
   }
 
@@ -914,6 +950,26 @@ export class Analytics {
     const firstOpenAt = stored ?? new Date().toISOString();
     if (!stored) this.writeFirstOpen(firstOpenAt);
     this.enqueue('track', 'game_open', { is_first_open: !stored, first_open_at: firstOpenAt });
+    this.sendGameUpdated();
+  }
+
+  /**
+   * Game mode (P-2978): `game_updated` after `game_open` when the stored
+   * app_version or build of the last start differs from the `app` option.
+   * Nothing on the first start with this SDK (no stored value). Then the
+   * current values are stored (key `mn_<hash>_version`).
+   */
+  private sendGameUpdated(): void {
+    const current = { app_version: this.app?.app_version ?? '', build: this.app?.build ?? '' };
+    if (!current.app_version && !current.build) return;
+    const previous = readVersion(this.keys.version);
+    if (previous && (previous.app_version !== current.app_version || previous.build !== current.build)) {
+      this.enqueue('track', 'game_updated', {
+        ...(previous.app_version ? { previous_version: previous.app_version } : {}),
+        ...(previous.build ? { previous_build: previous.build } : {}),
+      });
+    }
+    writeLocal(this.keys.version, JSON.stringify(current));
   }
 
   private readFirstOpen(): string | undefined {
@@ -927,7 +983,7 @@ export class Analytics {
     if (readLocal(this.keys.firstOpen) !== value) this.firstOpenMemory = value;
   }
 
-  /** optOut() and setConsent(false): delete the stored events and the first open, and forget the game session and the error history. */
+  /** optOut() and setConsent(false): delete the stored events, the first open and the stored version, and forget the game session and the error history. */
   private forgetGameState(): void {
     this.gameOpened = false;
     this.gameSession = undefined;
@@ -941,6 +997,7 @@ export class Analytics {
     this.restoring = undefined;
     if (typeof window === 'undefined' || this.options.disabled) return;
     removeLocal(this.keys.firstOpen);
+    removeLocal(this.keys.version);
     removeLocal(this.keys.gameState);
     void this.persist?.clear();
   }
@@ -1422,6 +1479,24 @@ export class Analytics {
     this.attempts.clear();
     this.stopped = true;
   }
+}
+
+/** The browser sends Global Privacy Control (`navigator.globalPrivacyControl`). */
+function globalPrivacyControl(): boolean {
+  try { return typeof navigator !== 'undefined' && (navigator as Navigator & { globalPrivacyControl?: unknown }).globalPrivacyControl === true; } catch { return false; }
+}
+
+/** The app_version and build of the last game start (game_updated); undefined when none is stored or it is broken. */
+function readVersion(key: string): { app_version: string; build: string } | undefined {
+  const raw = readLocal(key);
+  if (!raw) return undefined;
+  try {
+    const value = JSON.parse(raw) as { app_version?: unknown; build?: unknown } | null;
+    if (!value || typeof value !== 'object') return undefined;
+    const text = (field: unknown, max: number) => typeof field === 'string' ? field.slice(0, max) : '';
+    const version = { app_version: text(value.app_version, 32), build: text(value.build, 64) };
+    return version.app_version || version.build ? version : undefined;
+  } catch { return undefined; }
 }
 
 /** UTF-8 bytes of a string; the UTF-16 length where TextEncoder is missing. */

@@ -123,8 +123,10 @@ queue, the first open, the game session state) has a key with
 | `mn_anonymous_id` | cookie, else localStorage, else memory | 1 year, refreshed on each event | Persistent browser ID |
 | `mn_session_id` | cookie, else localStorage, else memory | 30 minutes of inactivity, and at most 24 hours from the start of the session | `session_id` on each event |
 | `mn_user_id` | cookie (browser session); sessionStorage on an installed-app page | Until the browser or app closes, or `reset()` | `user_id` set by `identify()` |
-| `mn_opt_out` | cookie and localStorage | 1 year | Set by `optOut()` |
+| `mn_opt_out` | cookie and localStorage | 1 year | Set by `optOut()`, removed by `optIn()` |
+| `mn_consent` | cookie and localStorage | 1 year | Consent mode only: set by `setConsent(true)` (and `optIn()`), removed by `setConsent(false)` and `optOut()`. See [Optional consent mode](#optional-consent-mode) |
 | `mn_<hash>_first_open` | localStorage, else memory | Until `optOut()` or `setConsent(false)` | Game mode only: the time of the first `game_open` |
+| `mn_<hash>_version` | localStorage | Until `optOut()` or `setConsent(false)` | Game mode only: the `app_version` and `build` of the last start, for `game_updated` |
 | `mn_<hash>_game_state` | localStorage | While a game session is open; removed on `pagehide`, `shutdown()`, `destroy()`, `reset()`, `optOut()` and `setConsent(false)` | Game mode only: one entry per open tab (session ID, last write time, focus, build, version), for `game_crash` |
 | `mn_<hash>_queue` | IndexedDB (a database of that name), else localStorage | Until the collector accepts the events; at most 1000 events and 7 days | `persistQueue` only: unsent events |
 
@@ -244,7 +246,8 @@ analytics.track('signup_completed', { plan: 'starter' });
 | `crossSubdomainCookies` | `true` | Apex-domain identity cookies; `false` for host-only |
 | `serverCookie` | `false` | Your server sets `mn_anonymous_id`; the SDK only reads it. See [Server-set anonymous ID cookie](#server-set-anonymous-id-cookie). Snippet: `data-server-cookie="true"` |
 | `autoPageviews` | `true` | Initial pageview, SPA navigation (`history.pushState` / `replaceState`), back and forward (`popstate`) and `manalens:navigate`; see [Pageviews](#pageviews). Snippet: `data-auto-pageviews="false"` |
-| `storeClicks` | `true` | Send `store_click` when a visitor clicks a link to a Steam store page; see [Store clicks](#store-clicks). `false` sends none. Snippet: `data-store-clicks="false"` |
+| `storeClicks` | `true` | Send `store_click` when a visitor clicks a link to a store page (Steam, itch.io, Epic, GOG); see [Store clicks](#store-clicks). `false` sends none. Snippet: `data-store-clicks="false"` |
+| `outboundClicks` | `true` | Send `outbound_click` when a visitor clicks a link to another site; see [Outbound clicks](#outbound-clicks). `false` sends none. Snippet: `data-outbound-clicks="false"` |
 | `batchSize` | `30` | Events per request (the collector takes at most 50) |
 | `flushIntervalMs` | `15000` | Flush timer; the page hiding or closing sends at once |
 | `retryCount` | `3` | Retries after a server error (408, 429, 5xx), 0 to 10. Network errors (offline) and 413 responses are not counted. Other 4xx responses are not retried. |
@@ -461,21 +464,27 @@ which the Manalens API no longer serves; use a build that posts to
 ## Store clicks
 
 The SDK sends a `track` event `store_click` when a visitor clicks a link to
-your game's Steam store page. Manalens counts these clicks per campaign: how
-many visitors of each channel went on to Steam. No code is needed. Set
+your game's store page. Manalens counts these clicks per campaign: how
+many visitors of each channel went on to the store. No code is needed. Set
 `storeClicks: false` (snippet: `data-store-clicks="false"`) to turn it off.
 
 Links that count:
 
-- `https://store.steampowered.com/app/<id>/...` (also the age check page `/agecheck/app/<id>`)
-- `https://s.team/a/<id>`
-- `steam://store/<id>`
+| Store | Links | `store` | `app_id` |
+| --- | --- | --- | --- |
+| Steam | `https://store.steampowered.com/app/<id>/...` (also the age check page `/agecheck/app/<id>`), `https://s.team/a/<id>`, `steam://store/<id>` | `steam` | The Steam App ID, as a string, for example `"1234560"` |
+| itch.io | `https://<user>.itch.io/<game>/...` | `itch` | `<user>/<game>` in lower case, for example `"studio/my-game"` |
+| Epic Games Store | `https://store.epicgames.com/p/<slug>`, also with a locale (`/en-US/p/<slug>`) | `epic` | The slug in lower case, for example `"my-game"` |
+| GOG | `https://www.gog.com/game/<slug>`, also with a locale (`/en/game/<slug>`) | `gog` | The slug in lower case, for example `"my_game"` |
+
+The creator page of itch.io (`https://<user>.itch.io/`) and other pages of
+these stores (search, browse) do not count.
 
 | Property | Value |
 | --- | --- |
-| `store` | `steam` |
-| `app_id` | The Steam App ID of the link, as a string, for example `"1234560"` |
-| `url` | The link without its fragment and without query parameters other than `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, and `utm_content`. A UTM value over 100 characters, or one that looks like an email, a SteamID, or a token, is left out. At most 512 characters. |
+| `store` | `steam`, `itch`, `epic` or `gog` (the values of `app.storefront`) |
+| `app_id` | The store's ID of the game, as a string (see above) |
+| `url` | The link without its fragment and without query parameters other than `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, and `utm_content`. The path stops at the game (no locale, no later segments). A UTM value over 100 characters, or one that looks like an email, a SteamID, or a token, is left out. At most 512 characters. |
 
 The event has the normal context: the page, the referrer, and the campaign of
 the visit (UTM parameters and click IDs). A left click, a click with a
@@ -496,8 +505,35 @@ Steam) never reaches your page. Links to steamcommunity.com are not store
 pages. The consent mode, tracking rules, and `optOut()` apply as for any other
 event.
 
-Only Steam today. Other stores (itch.io, Epic) will use the same event with
-another `store` value.
+## Outbound clicks
+
+The SDK sends a `track` event `outbound_click` when a visitor clicks a link to
+another site, for example your Discord, a trailer on YouTube, or a press
+article. No code is needed. Set `outboundClicks: false` (snippet:
+`data-outbound-clicks="false"`) to turn it off.
+
+| Property | Value |
+| --- | --- |
+| `url` | The origin and the path of the link, with only the `utm_*` parameters and no fragment. A path segment that looks like an ID or a personal value becomes `:id`. At most 512 characters: a longer link loses its query, then its path. |
+| `domain` | The host name of the link, for example `discord.gg` |
+| `text` | The link text (else its `aria-label` or `title`), with white space joined, at most 100 characters. Left out when it is empty or looks like an email or a token. |
+
+Rules:
+
+- Only `http` and `https` links count. `mailto:`, `tel:`, `javascript:` and
+  app links do not.
+- A link to the same site does not count, also on another subdomain: from
+  `www.game.com`, a link to `shop.game.com` is not outbound. The SDK compares
+  the last two labels of the host name (three under a country code such as
+  `co.uk`). On a shared host such as `github.io`, `itch.io`, `vercel.app` or
+  `netlify.app`, each subdomain is its own site.
+- A store link sends `store_click` instead (also with `storeClicks: false`,
+  then nothing). A cross-domain link with `mn_aid` (see
+  [Cross-domain tracking](#cross-domain-tracking)) sends nothing.
+- The same clicks count as for store clicks: a left click, a click with a
+  modifier key, a middle click, and Enter on a focused link. A second click on
+  the same link within 1 second is not sent again. The `pagehide` keepalive
+  send delivers it when the click leaves the page.
 
 ## Identify logged-in users
 
@@ -570,10 +606,15 @@ the [Link API](https://docs.manalens.dev/api/link).
 
 ## Opt-out
 
-`optOut()` drops queued events, clears all identity, and stores an opt-out flag
-for one year, so later page loads send nothing. `optIn()` removes the flag and
-creates a new anonymous ID. `disabled: true` turns the SDK off for one instance
-and does not touch browser storage.
+`optOut()` does what `setConsent(false)` does (it clears all identity and
+deletes a saved consent), and more: it drops queued events, sends no events at
+all (also none without an ID), and stores an opt-out flag (`mn_opt_out`) for
+one year, so later page loads send nothing. `optIn()` removes the flag, then
+does what `setConsent(true)` does: it creates a new anonymous ID, and in
+consent mode it grants and saves the consent. `setConsent(true)` alone does
+not lift an opt-out. `isOptedOut()` tells whether the browser opted out.
+`disabled: true` turns the SDK off for one instance and does not touch browser
+storage.
 
 ## Cross-domain tracking
 
@@ -614,17 +655,27 @@ Default behaviour is the persistent first-party ID above. EU sites, or any site
 that shows a consent banner before analytics storage, should set
 `requireConsent: true` (snippet: `data-require-consent="true"`). Then:
 
-- Until `setConsent(true)`, the SDK reads and writes no cookies or
-  localStorage. Page and track events are still sent, with no
+- Until consent, the SDK reads and writes no cookies or localStorage, except
+  the saved consent (`mn_consent`) and the opt-out flag (`mn_opt_out`), which
+  it reads at start. Page and track events are still sent, with no
   `anonymous_id`, `session_id` or `user_id`.
 - An `identify()` or `traits()` call made before consent is held in memory and
   sent when consent is granted. `link()` sends nothing before consent.
-- `setConsent(true)` creates or restores the persistent ID. Call it on each
-  page load once your consent manager reports consent; the SDK does not store
-  the consent choice.
-- `setConsent(false)` clears all identity storage, drops the user ID, removes
-  identity fields from queued events and discards queued identify and traits
-  events.
+- `setConsent(true)` creates or restores the persistent ID and saves the
+  consent in `mn_consent` (cookie and localStorage, one year). Later page
+  loads start with consent, without a call. Your page can still call
+  `setConsent()` on each load to override it, for example from your consent
+  manager.
+- `setConsent(false)` deletes the saved consent, clears all identity storage,
+  drops the user ID, removes identity fields from queued events and discards
+  queued identify and traits events.
+- Global Privacy Control: when the browser sends it
+  (`navigator.globalPrivacyControl === true`), a saved consent is not used,
+  and the page starts without consent. A call to `setConsent(true)` on the
+  page still grants consent, because it is the visitor's own choice on your
+  banner.
+- `optOut()` and `optIn()` work as `setConsent(false)` and `setConsent(true)`,
+  and also set or remove the opt-out; see [Opt-out](#opt-out).
 
 ```ts
 const analytics = init({ publishableKey, requireConsent: true });
@@ -632,7 +683,8 @@ consentManager.onChange(granted => analytics.setConsent(granted));
 ```
 
 `setConsent()` also works without `requireConsent`: `setConsent(false)` then
-turns identity off for that instance.
+turns identity off for that instance. Without `requireConsent`, the SDK saves
+no consent and ignores Global Privacy Control.
 
 ## Browser and Electron games
 
@@ -753,6 +805,7 @@ them:
 | --- | --- | --- |
 | `session_start` | none | Before `game_open`, and before the first event of each new session |
 | `game_open` | `is_first_open`, `first_open_at` (ISO 8601) | Each start (page load) |
+| `game_updated` | `previous_version`, `previous_build` (each left out when it was empty) | After `game_open`, when the `app_version` or `build` of the `app` option differs from the last start. Not on a start with no stored values (the first start, or the first start after an update to this SDK version). The SDK keeps the last values in `mn_<hash>_version` |
 | `session_end` | `duration_s`, and `errors_dropped` when errors were dropped | `pagehide`; `shutdown()`; `reset()`; or, after 30 minutes without events or at 24 hours, with the next event (it then has the time of the last activity) |
 | `error` | `severity`, `message`, `error_type`, `handled`, `source`, `fingerprint`, and `file`, `line`, `function`, `stack`, `breadcrumbs` when known | A window `error` or `unhandledrejection` (`source: "auto"`, `handled: false`), or `trackError()` (`source: "manual"`) |
 | `game_crash` | `previous_session_id`, and `previous_build`, `previous_app_version` when the `app` option has them, and `hang_message_id` when the session had a `game_hang` | At the next load, when a tab of the game closed without `pagehide` (for example a tab that ran out of memory) while it was visible and had focus. It is sent in the session that crashed, with the time of its last saved state |
@@ -764,9 +817,9 @@ them:
 - **First open** is kept in the SDK storage (key `mn_<hash>_first_open`). A player who
   has the `first_open_at` key of the earlier hand-written setup snippet is not
   counted as new.
-- **Consent mode:** `game_open` and the sessions wait for `setConsent(true)`;
-  nothing is stored before. `setConsent(false)` and `optOut()` delete the
-  first open. `reset()` sends `session_end` with the old identity; the next
+- **Consent mode:** `game_open`, `game_updated` and the sessions wait for
+  consent; nothing is stored before. `setConsent(false)` and `optOut()` delete
+  the first open and the stored version. `reset()` sends `session_end` with the old identity; the next
   event starts a new session.
 - **Crashes:** while a game session is open, each tab keeps an entry in
   localStorage (key `mn_<hash>_game_state`): its session ID, whether the page is visible
@@ -921,6 +974,7 @@ console logs. Add the `data-app-*` attributes for a browser game (see above).
 | `data-allow-automation="true"` | `allowAutomation: true` |
 | `data-auto-pageviews="false"` | `autoPageviews: false` |
 | `data-store-clicks="false"` | `storeClicks: false` |
+| `data-outbound-clicks="false"` | `outboundClicks: false` |
 | `data-debug="true"` | `logger: { enabled: true }` |
 | `data-app-platform`, `data-app-storefront`, `data-app-version`, `data-app-build`, `data-app-engine`, `data-app-device`, `data-app-store-app-id` | `app` |
 | `data-game="true"` | `game: true` (needs `data-app-platform`) |

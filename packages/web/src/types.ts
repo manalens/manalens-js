@@ -124,8 +124,13 @@ export interface AnalyticsOptions {
   serverCookie?: boolean;
   /**
    * Consent mode, default false. When true, no cookie or localStorage is read
-   * or written, and events carry no anonymous_id / session_id / user_id, until
-   * setConsent(true). For sites behind a consent banner (e.g. EU visitors).
+   * or written (except the saved consent `mn_consent` and the opt-out flag),
+   * and events carry no anonymous_id / session_id / user_id, until
+   * setConsent(true). setConsent(true) saves the consent for one year, so
+   * later page loads start with consent. With Global Privacy Control on
+   * (`navigator.globalPrivacyControl`), a saved consent is not used; a call
+   * to setConsent(true) on the page still grants. For sites behind a consent
+   * banner (e.g. EU visitors).
    */
   requireConsent?: boolean;
   /**
@@ -147,14 +152,27 @@ export interface AnalyticsOptions {
   autoPageviews?: boolean;
   /**
    * Send a `store_click` event when a visitor clicks a link to a game's store
-   * page, default true. Today: Steam (`store.steampowered.com/app/<id>`,
-   * `s.team/a/<id>`, `steam://store/<id>`). Properties `store` (`steam`),
-   * `app_id`, and `url` (the link with only its UTM parameters). A left
-   * click, a middle click, Enter on a focused link, and a click with a
-   * modifier key count. When the click leaves the page, the keepalive send
-   * on `pagehide` delivers it. Set false to send none.
+   * page, default true. Steam (`store.steampowered.com/app/<id>`,
+   * `s.team/a/<id>`, `steam://store/<id>`), itch.io (`<user>.itch.io/<game>`),
+   * Epic (`store.epicgames.com/p/<slug>`) and GOG (`www.gog.com/game/<slug>`).
+   * Properties `store` (`steam`, `itch`, `epic` or `gog`), `app_id`, and
+   * `url` (the link with only its UTM parameters). A left click, a middle
+   * click, Enter on a focused link, and a click with a modifier key count.
+   * When the click leaves the page, the keepalive send on `pagehide`
+   * delivers it. Set false to send none.
    */
   storeClicks?: boolean;
+  /**
+   * Send an `outbound_click` event when a visitor clicks an http(s) link to
+   * another site, default true (P-2978). A link to a subdomain of the same
+   * site (www.game.com to shop.game.com) is not outbound. Store links
+   * (`store_click`) and cross-domain links (`mn_aid`) are left out.
+   * Properties `url` (origin and path, only the UTM parameters, no
+   * fragment, at most 512 characters), `domain` (the host name) and `text`
+   * (the link text, at most 100 characters). The same clicks count as for
+   * storeClicks. Set false to send none. Snippet: data-outbound-clicks="false".
+   */
+  outboundClicks?: boolean;
   /** Events per request, default 30, from 1 to 50 (the collector takes at most 50). A full batch sends at once, except during a backoff wait after a failed send. */
   batchSize?: number;
   /**
