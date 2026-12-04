@@ -4,10 +4,10 @@
  * and often send a normal Chrome user agent, so the user agent alone misses
  * them. The same checks as Plausible's tracker and PostHog's SDK.
  *
- * Events are still sent, with `context.automation: true`; the ingestion API
- * labels them device `bot`, so reports leave them out and the Device: bot
- * filter shows them (manalens P-2976). A customer's own end-to-end tests
- * therefore still see their events arrive.
+ * Events carry `context.automation: 'detected'` and the ingestion API drops
+ * them, like events from a bot user agent (manalens P-2976). The
+ * allowAutomation option sends `'allowed'` instead, so a site's own
+ * end-to-end tests keep their events.
  */
 export function automatedBrowser(): boolean {
   try {

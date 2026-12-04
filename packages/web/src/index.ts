@@ -176,8 +176,8 @@ export class Analytics {
   private readonly game: boolean;
   /** context.system (P-3031): the client hints, and the game mode values. Made in start(). */
   private device?: DeviceSystem;
-  /** P-2976: checked once, before the first event; see automation.ts. */
-  private readonly automated = automatedBrowser();
+  /** P-2976: checked once, before the first event; see automation.ts. Set in the constructor. */
+  private readonly automation: 'detected' | 'allowed' | undefined;
   /** The persistent queue (G-2526), or undefined when it is off. */
   private readonly persist?: PersistentQueue;
   private persistLoaded = false;
@@ -280,6 +280,7 @@ export class Analytics {
     const publishableKey = resolvePublishableKey(options);
     const app = resolveAppInfo(options.app);
     this.logger = new Logger(options.logger);
+    this.automation = options.allowAutomation ? 'allowed' : automatedBrowser() ? 'detected' : undefined;
     // An installed-app page: the collector refuses its page URL, so the SDK sends
     // app events there (the app option is needed for them).
     const httpPage = isHttpPage();
@@ -835,7 +836,7 @@ export class Analytics {
       channel: this.appChannel ? 'app' : 'web',
       version: LIBRARY_VERSION,
       original_timestamp: originalTimestamp,
-      context: { ...(context ?? this.eventContext()), ...this.systemContext(), library_name: LIBRARY_NAME, library_version: LIBRARY_VERSION, ...(this.app ? { app: this.app } : {}), ...(this.automated ? { automation: true as const } : {}) },
+      context: { ...(context ?? this.eventContext()), ...this.systemContext(), library_name: LIBRARY_NAME, library_version: LIBRARY_VERSION, ...(this.app ? { app: this.app } : {}), ...(this.automation ? { automation: this.automation } : {}) },
       properties,
       ...(identity ?? {}),
       ...(type === 'identify' || type === 'traits' ? { traits } : {}),

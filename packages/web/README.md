@@ -250,6 +250,7 @@ analytics.track('signup_completed', { plan: 'starter' });
 | `retryCount` | `3` | Retries after a server error (408, 429, 5xx), 0 to 10. Network errors (offline) and 413 responses are not counted. Other 4xx responses are not retried. |
 | `maxQueueSize` | `512000` | Queue limit in bytes (200 to 500 KB). The oldest events are dropped first. |
 | `requireConsent` | `false` | Consent mode; see below |
+| `allowAutomation` | `false` | Keep events from automated browsers, for your own end-to-end tests only; see [Bots](#bots) |
 | `tracking` | `true` | `false` is the same as `disabled: true`. An object sets rules: `{ excludeHosts, excludePaths, excludeTimezones, excludeQueryParams }`; see [Tracking rules](#tracking-rules) |
 | `disabled` | `false` | No events and no browser storage |
 | `logger` | off | `{ enabled: true, levels?: ['trace', 'debug', 'info', 'warn', 'error'] }`; see [Logging](#logging). Snippet: `data-debug="true"` |
@@ -593,6 +594,19 @@ button.onclick = () => window.open(manalens.getCrossDomainUrl('https://yourgame.
 
 An existing `mn_aid` in the URL is replaced. Before consent, after `optOut()` or on an excluded page it returns the URL unchanged. Redirects on your site must keep the `mn_aid` parameter.
 
+## Bots
+
+Manalens does not store events from bots. The ingestion API drops events from
+bot user agents (search engines, AI crawlers, link previews, HTTP libraries,
+HeadlessChrome), and the SDK marks events from automated browsers
+(`navigator.webdriver` from Selenium, Puppeteer and Playwright, PhantomJS,
+Nightmare, Cypress) so that they are dropped too. The Data quality page counts
+them.
+
+Your own end-to-end tests run in an automated browser, so their events are
+dropped as well. To see them, set `allowAutomation: true` (snippet:
+`data-allow-automation="true"`) in the build that your tests load. Do not set
+it on your live site.
 ## Optional consent mode
 
 Default behaviour is the persistent first-party ID above. EU sites, or any site
@@ -903,6 +917,7 @@ console logs. Add the `data-app-*` attributes for a browser game (see above).
 | `data-cross-subdomain="false"` | `crossSubdomainCookies: false` |
 | `data-server-cookie="true"` | `serverCookie: true` |
 | `data-require-consent="true"` | `requireConsent: true` |
+| `data-allow-automation="true"` | `allowAutomation: true` |
 | `data-auto-pageviews="false"` | `autoPageviews: false` |
 | `data-store-clicks="false"` | `storeClicks: false` |
 | `data-debug="true"` | `logger: { enabled: true }` |
