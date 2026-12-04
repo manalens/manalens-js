@@ -173,5 +173,21 @@ export function writeOptOut(key: string, optedOut: boolean, crossSubdomain: bool
   writeLocal(key, 'true');
 }
 
+/**
+ * Saved consent (P-2980): `mn_consent=1`, a one-year cookie plus a
+ * localStorage copy, like the opt-out flag. Written by setConsent(true) in
+ * consent mode, removed by setConsent(false) and optOut().
+ */
+export function readConsent(key: string): boolean {
+  return getCookie(key) === '1' || readLocal(key) === '1';
+}
+
+export function writeConsent(key: string, granted: boolean, crossSubdomain: boolean): void {
+  if (!granted) { removeCookie(key); removeLocal(key); return; }
+  const domain = identityCookieDomain(crossSubdomain);
+  setCookie(key, '1', { maxAge: ONE_YEAR_SECONDS, ...(domain ? { domain } : {}) });
+  writeLocal(key, '1');
+}
+
 /** Test hook: forget page-lifetime memory, as a new page load would. */
 export function __resetIdentityMemory(): void { volatile.clear(); }

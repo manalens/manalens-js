@@ -125,7 +125,7 @@ function identifierSegment(raw: string): boolean {
 }
 
 /** A path-like part (`/letters/abc123def456`): each identifier segment becomes `:id`; route words stay. */
-function cleanSegments(path: string): string {
+export function cleanSegments(path: string): string {
   return path.split('/').map(segment => (segment && identifierSegment(segment) ? ':id' : segment)).join('/');
 }
 

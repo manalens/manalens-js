@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
-import { Analytics, DEFAULT_ENDPOINT, errorFingerprint, init, storeLink } from '../dist/index.js';
+import { Analytics, DEFAULT_ENDPOINT, errorFingerprint, init, outboundLink, storeLink } from '../dist/index.js';
 
 /** Minimal document.cookie emulation: host-only and domain cookies, expiry, public-suffix rejection. */
 function cookieJar({ blocked = false, publicSuffixes = ['com', 'test', 'co.uk'] } = {}) {
@@ -3673,4 +3673,272 @@ test('device details, game mode: WebGL 1, a masked or missing renderer, no WebGL
       assert.deepEqual(eventsOf(sent)[0].context.system, expected, JSON.stringify([gl, nav]));
     } finally { sdk.destroy(); t.mock.restoreAll(); }
   }
+});
+
+// P-2978: store_click for itch.io, Epic and GOG; outbound_click.
+
+test('storeLink: itch.io, Epic and GOG game pages (P-2978); other pages of those sites are not store links', () => {
+  assert.deepEqual(storeLink('https://Studio.itch.io/My-Game/purchase?utm_source=press&ref=x#top'),
+    { store: 'itch', app_id: 'studio/my-game', url: 'https://studio.itch.io/my-game?utm_source=press' });
+  assert.deepEqual(storeLink('https://store.epicgames.com/en-US/p/my-game-1a2b?utm_campaign=launch'),
+    { store: 'epic', app_id: 'my-game-1a2b', url: 'https://store.epicgames.com/p/my-game-1a2b?utm_campaign=launch' });
+  assert.deepEqual(storeLink('https://store.epicgames.com/p/my-game'), { store: 'epic', app_id: 'my-game', url: 'https://store.epicgames.com/p/my-game' });
+  assert.deepEqual(storeLink('https://www.gog.com/en/game/my_game?utm_medium=social'),
+    { store: 'gog', app_id: 'my_game', url: 'https://www.gog.com/game/my_game?utm_medium=social' });
+  assert.deepEqual(storeLink('https://gog.com/game/my_game'), { store: 'gog', app_id: 'my_game', url: 'https://www.gog.com/game/my_game' });
+  // Steam is unchanged.
+  assert.equal(storeLink('https://store.steampowered.com/app/42/').store, 'steam');
+  for (const href of ['https://itch.io/games', 'https://studio.itch.io/', 'https://www.itch.io/my-game', 'https://itch.io/my-game', 'https://studio.itch.io.evil.example/my-game',
+    'https://store.epicgames.com/en-US/', 'https://store.epicgames.com/en-US/browse', 'https://www.epicgames.com/p/my-game', 'https://store.epicgames.com/en-US/p/',
+    'https://www.gog.com/en/games', 'https://www.gog.com/en/game/', 'https://evil.example/www.gog.com/game/x', 'ftp://studio.itch.io/my-game']) assert.equal(storeLink(href), null, href);
+});
+
+test('store_click: a click on an itch.io link sends store itch and app_id <user>/<game>', async t => {
+  const { document } = browser('https://mygame.com/');
+  const click = clickable(document);
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 202 }; });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', autoPageviews: false, flushIntervalMs: 60000 });
+  try {
+    click('click', [anchor('https://studio.itch.io/my-game')]);
+    click('click', [anchor('https://store.epicgames.com/en-US/p/my-game')]);
+    click('click', [anchor('https://www.gog.com/en/game/my_game')]);
+    await sdk.flush();
+    const events = sent.flatMap(body => body.events);
+    assert.deepEqual(events.map(event => event.event), ['store_click', 'store_click', 'store_click'], 'store links are not outbound clicks');
+    assert.deepEqual(events.map(event => [event.properties.store, event.properties.app_id]), [['itch', 'studio/my-game'], ['epic', 'my-game'], ['gog', 'my_game']]);
+  } finally { sdk.destroy(); }
+});
+
+test('outboundLink: another site only; subdomains of the same site, store links, mn_aid links and other schemes are not outbound', () => {
+  const page = 'https://www.game.com/press';
+  const host = 'www.game.com';
+  assert.deepEqual(outboundLink('https://Discord.gg/abc?utm_source=site&invite=me#x', page, host), { url: 'https://discord.gg/abc?utm_source=site', domain: 'discord.gg' });
+  for (const href of ['https://shop.game.com/', 'https://game.com/about', '/blog', 'https://www.game.com./x', 'https://store.steampowered.com/app/42/', 'https://studio.itch.io/my-game',
+    'https://other.com/?mn_aid=0b6e4d52-4f3a-4b8a-9f62-1c2d3e4f5a6b', 'mailto:hi@game.com', 'javascript:alert(1)', 'steam://run/42', 'not a url']) assert.equal(outboundLink(href, page, host), null, href);
+  // A country code second level: game.co.uk and shop.game.co.uk are one site; other.co.uk is another.
+  assert.equal(outboundLink('https://shop.game.co.uk/', 'https://www.game.co.uk/', 'www.game.co.uk'), null);
+  assert.equal(outboundLink('https://other.co.uk/', 'https://www.game.co.uk/', 'www.game.co.uk').domain, 'other.co.uk');
+  // Shared hosts: each subdomain is a site.
+  assert.equal(outboundLink('https://b.github.io/', 'https://a.github.io/', 'a.github.io').domain, 'b.github.io');
+  assert.equal(outboundLink('https://a.github.io/docs', 'https://a.github.io/', 'a.github.io'), null);
+  // An itch.io creator page that is not a game page is outbound from another itch.io page.
+  assert.equal(outboundLink('https://other.itch.io/', 'https://studio.itch.io/my-game', 'studio.itch.io').domain, 'other.itch.io');
+  // The path loses identifiers and personal values; the url is at most 512 characters.
+  assert.equal(outboundLink('https://other.com/u/a@example.com/0b6e4d52-4f3a-4b8a-9f62-1c2d3e4f5a6b/page?token=abc', page, host).url, 'https://other.com/u/:id/:id/page');
+  const long = outboundLink(`https://other.com/${'a/'.repeat(300)}?utm_source=x`, page, host);
+  assert.ok(long.url.length <= 512); assert.equal(long.url, 'https://other.com');
+});
+
+test('outbound_click: left, middle and keyboard clicks on links to other sites send url, domain and text; a double click is one click', async t => {
+  const { window, document } = browser('https://www.game.com/?utm_source=reddit');
+  const click = clickable(document);
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => { sent.push({ body: JSON.parse(init.body), init }); return { ok: true, status: 202 }; });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', autoPageviews: false, flushIntervalMs: 60000 });
+  try {
+    const discord = { tagName: 'A', href: 'https://discord.gg/abc?utm_campaign=c#x', textContent: '\n  Join   our\n Discord  ' };
+    click('click', [{ tagName: 'SPAN' }, discord]);
+    click('click', [discord]);
+    click('auxclick', [{ tagName: 'A', href: 'https://www.youtube.com/watch', textContent: '', getAttribute: name => (name === 'aria-label' ? 'Trailer' : null) }], 1);
+    // Enter on a focused link: a click without a mouse button.
+    click('click', [{ tagName: 'A', href: 'https://x.com/manalensdev', textContent: 'Follow us on X. '.repeat(20) }], undefined);
+    click('click', [{ tagName: 'A', href: 'https://press.example/', textContent: 'mail me: someone@example.com' }]);
+    // Not outbound: same site, right click, a store link.
+    click('click', [{ tagName: 'A', href: 'https://shop.game.com/', textContent: 'Shop' }]);
+    click('auxclick', [{ tagName: 'A', href: 'https://other.com/', textContent: 'Other' }], 2);
+    click('click', [anchor('https://store.steampowered.com/app/7/')]);
+    assert.equal(sent.length, 0, 'nothing is sent from the click handler');
+    window.dispatchEvent(new Event('pagehide'));
+    await sdk.flush(true);
+    const events = sent.flatMap(item => item.body.events);
+    assert.ok(sent.every(item => item.init.keepalive === true));
+    const outbound = events.filter(event => event.event === 'outbound_click');
+    assert.deepEqual(outbound.map(event => event.properties), [
+      { url: 'https://discord.gg/abc?utm_campaign=c', domain: 'discord.gg', text: 'Join our Discord' },
+      { url: 'https://www.youtube.com/watch', domain: 'www.youtube.com', text: 'Trailer' },
+      { url: 'https://x.com/manalensdev', domain: 'x.com', text: 'Follow us on X. '.repeat(20).slice(0, 100).trim() },
+      { url: 'https://press.example/', domain: 'press.example' },
+    ]);
+    assert.equal(outbound[0].type, 'track');
+    assert.equal(outbound[0].context.utm_source, 'reddit');
+    assert.equal(events.filter(event => event.event === 'store_click').length, 1);
+  } finally { sdk.destroy(); }
+});
+
+test('outbound_click: outboundClicks: false, data-outbound-clicks="false", optOut() and an excluded path send none; storeClicks: false keeps outbound clicks', async t => {
+  const { document } = browser('https://www.game.com/');
+  const click = clickable(document);
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 202 }; });
+  const link = [{ tagName: 'A', href: 'https://discord.gg/abc', textContent: 'Discord' }];
+  const base = { publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', autoPageviews: false, flushIntervalMs: 60000 };
+  const off = new Analytics({ ...base, outboundClicks: false });
+  click('click', link); await off.flush(); off.destroy();
+  const optedOut = new Analytics({ ...base, publishableKey: 'mana_pk_other' });
+  optedOut.optOut(); click('click', link); await optedOut.flush(); optedOut.optIn(); optedOut.destroy();
+  globalThis.location = new URL('https://www.game.com/admin');
+  const excluded = new Analytics({ ...base, tracking: { excludePaths: ['/admin'] } });
+  click('click', link); await excluded.flush(); excluded.destroy();
+  assert.equal(sent.flatMap(body => body.events).filter(event => event.event === 'outbound_click').length, 0);
+  globalThis.location = new URL('https://www.game.com/');
+  const storeOff = new Analytics({ ...base, storeClicks: false });
+  click('click', link); click('click', [anchor('https://store.steampowered.com/app/7/')]); await storeOff.flush(); storeOff.destroy();
+  assert.deepEqual(sent.flatMap(body => body.events).map(event => event.event), ['outbound_click'], 'a store link is never an outbound click');
+
+  const snippet = browser('https://www.game.com/');
+  const snippetClick = clickable(snippet.document);
+  snippet.document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', autoPageviews: 'false', outboundClicks: 'false' } };
+  const snippetSent = [];
+  const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
+  vm.runInNewContext(code, { window: snippet.window, document: snippet.document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, URLSearchParams, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { snippetSent.push(JSON.parse(init.body)); return { ok: true }; } });
+  snippetClick('click', link); snippetClick('click', [anchor('https://s.team/a/42')]);
+  await snippet.window.manalens.flush();
+  assert.deepEqual(snippetSent.flatMap(body => body.events).map(event => event.event), ['store_click']);
+  snippet.window.manalens.destroy();
+});
+
+// P-2980: saved consent, optOut() / optIn() as setConsent(), Global Privacy Control.
+
+test('saved consent: setConsent(true) in consent mode saves mn_consent, so the next load starts with consent; setConsent(false) deletes it', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://consent-saved.com/', { jar, local });
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  let sdk = make({ publishableKey: 'mana_pk_saved', requireConsent: true });
+  try {
+    sdk.setConsent(true);
+    assert.equal(jar.read('mn_consent'), '1'); assert.equal(local.stored.get('mn_consent'), '1');
+    const first = await firstEvent(sdk, sent);
+    sdk.destroy();
+    sdk = make({ publishableKey: 'mana_pk_saved', requireConsent: true });
+    const next = await firstEvent(sdk, sent);
+    assert.equal(next.anonymous_id, first.anonymous_id, 'the next load starts with consent, without setConsent()');
+    // A page can still override it.
+    sdk.setConsent(false);
+    assert.equal(jar.read('mn_consent'), undefined); assert.equal(local.stored.has('mn_consent'), false);
+    const withdrawn = await firstEvent(sdk, sent);
+    assert.equal(withdrawn.anonymous_id, undefined);
+    sdk.destroy();
+    sdk = make({ publishableKey: 'mana_pk_saved', requireConsent: true });
+    assert.equal(sdk.getAnonymousId(), undefined, 'no consent after a withdrawal');
+  } finally { sdk.destroy(); }
+});
+
+test('saved consent: nothing is saved without requireConsent, or while opted out', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://consent-none.com/', { jar, local });
+  t.mock.method(globalThis, 'fetch', collector([]));
+  const plain = make({ publishableKey: 'mana_pk_plain' });
+  plain.setConsent(true); plain.destroy();
+  assert.equal(jar.read('mn_consent'), undefined); assert.equal(local.stored.has('mn_consent'), false);
+  const consent = make({ publishableKey: 'mana_pk_plain', requireConsent: true });
+  consent.optOut(); consent.setConsent(true);
+  assert.equal(consent.isOptedOut(), true, 'setConsent(true) does not lift an opt-out');
+  assert.equal(jar.read('mn_consent'), undefined, 'no consent saved while opted out');
+  consent.destroy();
+});
+
+test('Global Privacy Control: a saved consent is not used; setConsent(true) on the page still grants', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://gpc.com/', { jar, local });
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  let sdk = make({ publishableKey: 'mana_pk_gpc', requireConsent: true });
+  try {
+    sdk.setConsent(true); sdk.destroy();
+    globalThis.navigator.globalPrivacyControl = true;
+    sdk = make({ publishableKey: 'mana_pk_gpc', requireConsent: true });
+    const before = await firstEvent(sdk, sent);
+    assert.equal(before.anonymous_id, undefined, 'GPC wins over the saved consent');
+    assert.equal(jar.read('mn_consent'), '1', 'the saved consent is kept');
+    sdk.setConsent(true);
+    const after = await firstEvent(sdk, sent);
+    assert.match(after.anonymous_id, uuid, 'an explicit setConsent(true) grants');
+    sdk.destroy();
+    // Without requireConsent, GPC changes nothing.
+    sdk = make({ publishableKey: 'mana_pk_gpc' });
+    assert.match((await firstEvent(sdk, sent)).anonymous_id, uuid);
+  } finally { sdk.destroy(); delete globalThis.navigator.globalPrivacyControl; }
+});
+
+test('optOut() is setConsent(false) and stops all sending; optIn() is setConsent(true): consent mode grants and saves the consent', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://optin.com/', { jar, local });
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  let sdk = make({ publishableKey: 'mana_pk_optin', requireConsent: true });
+  try {
+    sdk.setConsent(true); await firstEvent(sdk, sent);
+    sdk.optOut();
+    assert.equal(jar.read('mn_consent'), undefined, 'optOut() deletes the saved consent');
+    assert.equal(jar.read('mn_opt_out'), 'true');
+    const count = sent.length;
+    sdk.track('no_id_event'); await sdk.flush();
+    assert.equal(sent.length, count, 'no event at all, also without an ID');
+    sdk.destroy();
+    sdk = make({ publishableKey: 'mana_pk_optin', requireConsent: true });
+    sdk.track('after_reload'); await sdk.flush();
+    assert.equal(sent.length, count, 'the opt-out persists');
+    sdk.optIn();
+    assert.equal(sdk.isOptedOut(), false);
+    assert.equal(jar.read('mn_consent'), '1', 'optIn() saves the consent in consent mode');
+    assert.match((await firstEvent(sdk, sent)).anonymous_id, uuid, 'optIn() grants consent');
+  } finally { sdk.destroy(); }
+});
+
+// P-2978: game_updated.
+
+test('game mode: game_updated after game_open when the stored version or build changed; none on the first start or the same build', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://game.example/', { jar, local });
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  const start = async app => {
+    sent.length = 0;
+    const sdk = new Analytics(gameOptions({ persistQueue: false, app }));
+    await sdk.flush(); sdk.destroy();
+    return eventsOf(sent);
+  };
+  assert.deepEqual(tracked(await start(gameApp)), ['session_start', 'game_open'], 'first start: no game_updated');
+  const key = [...local.stored.keys()].find(name => name.endsWith('_version'));
+  assert.ok(key?.startsWith('mn_'));
+  assert.deepEqual(JSON.parse(local.stored.get(key)), { app_version: '1.4.0', build: '571' });
+  assert.deepEqual(tracked(await start(gameApp)), ['session_start', 'game_open'], 'same build: none');
+  const updated = await start({ ...gameApp, app_version: '1.5.0', build: '590' });
+  assert.deepEqual(tracked(updated), ['session_start', 'game_open', 'game_updated']);
+  const [event] = named(updated, 'game_updated');
+  assert.deepEqual(event.properties, { previous_version: '1.4.0', previous_build: '571' });
+  assert.deepEqual(event.context.app, { ...gameApp, app_version: '1.5.0', build: '590' });
+  assert.equal(event.session_id, named(updated, 'game_open')[0].session_id);
+  // A build change only; an empty previous value is left out.
+  const { build: _build, ...noBuild } = gameApp;
+  await start({ ...noBuild, app_version: '1.5.0' });
+  assert.deepEqual(named(await start({ ...gameApp, app_version: '1.5.0', build: '600' }), 'game_updated')[0].properties, { previous_version: '1.5.0' });
+  // Websites (no game mode) store nothing.
+  local.stored.delete(key);
+  const site = new Analytics({ publishableKey: 'mana_pk_game', endpoint: 'https://collector.example', flushIntervalMs: 60000, autoPageviews: false, app: gameApp });
+  site.destroy();
+  assert.equal(local.stored.has(key), false);
+});
+
+test('game mode: game_updated waits for consent; setConsent(false) and optOut() delete the stored version', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://game.example/', { jar, local });
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  let sdk = new Analytics(gameOptions({ persistQueue: false }));
+  await sdk.flush(); sdk.destroy();
+  const key = [...local.stored.keys()].find(name => name.endsWith('_version'));
+  sent.length = 0;
+  sdk = new Analytics(gameOptions({ persistQueue: false, requireConsent: true, app: { ...gameApp, build: '572' } }));
+  try {
+    sdk.track('menu'); await sdk.flush();
+    assert.deepEqual(tracked(eventsOf(sent)), ['menu'], 'no game_updated before consent');
+    assert.equal(JSON.parse(local.stored.get(key)).build, '571', 'not read or written before consent');
+    sdk.setConsent(true); await sdk.flush();
+    assert.deepEqual(tracked(eventsOf(sent)), ['menu', 'session_start', 'game_open', 'game_updated']);
+    assert.equal(JSON.parse(local.stored.get(key)).build, '572');
+    sdk.setConsent(false);
+    assert.equal(local.stored.has(key), false, 'setConsent(false) deletes it');
+    sdk.setConsent(true);
+    assert.equal(local.stored.has(key), true);
+    sdk.optOut();
+    assert.equal(local.stored.has(key), false, 'optOut() deletes it');
+  } finally { sdk.destroy(); }
 });
