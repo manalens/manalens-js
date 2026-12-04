@@ -316,7 +316,7 @@ export class Analytics {
     };
     // Identity has fixed names shared by every project on the domain; local state is per project (P-3025).
     const key = (name: string) => storageKey(this.options.publishableKey, name);
-    this.keys = { ...IDENTITY_KEYS, firstOpen: key('first_open'), version: key('version'), gameState: key('game_state'), queue: key('queue') };
+    this.keys = { ...IDENTITY_KEYS, consent: key('consent'), firstOpen: key('first_open'), version: key('version'), gameState: key('game_state'), queue: key('queue') };
     // The queue's localStorage key is also the name of its IndexedDB database.
     if (persistQueue === true && this.app) this.persist = new PersistentQueue(this.keys.queue);
     let loggedNoServerCookie = false;
@@ -349,7 +349,7 @@ export class Analytics {
     // Consent mode: a consent that setConsent(true) saved on an earlier load
     // (P-2980). Global Privacy Control wins over a saved consent; a call to
     // setConsent(true) on this load still grants.
-    if (this.options.requireConsent && !this.optedOut && readConsent(this.keys.consent)) {
+    if (this.options.requireConsent && !this.optedOut && readConsent(this.keys.consent, this.options.crossSubdomainCookies)) {
       if (globalPrivacyControl()) this.logger.log('info', 'Global Privacy Control is on: the saved consent is not used');
       else this.consent = true;
     }
@@ -548,7 +548,7 @@ export class Analytics {
 
   /**
    * Consent mode (`requireConsent: true`): `setConsent(true)` starts the
-   * persistent identity and saves the consent (`mn_consent`, one year), so
+   * persistent identity and saves the consent (`mn_<hash>_consent`, one year, per project), so
    * later page loads start with consent; with Global Privacy Control on, a
    * saved consent is not used. `setConsent(false)` deletes the saved consent,
    * clears all identity storage and strips identity from queued events.
