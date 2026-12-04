@@ -16,7 +16,7 @@ import { clickedLink, linkText, OUTBOUND_CLICK_EVENT, outboundLink, STORE_CLICK_
 
 /** Sent as context.library_name / library_version, like Formo's Web SDK. Keep in sync with package.json. */
 export const LIBRARY_NAME = 'Manalens Web SDK';
-export const LIBRARY_VERSION = '0.18.0';
+export const LIBRARY_VERSION = '0.19.0';
 
 export type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, ScreenInfo, SystemInfo, Traits } from './types';
 export type { TrackingOptions } from './tracking';
