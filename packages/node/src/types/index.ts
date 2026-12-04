@@ -16,6 +16,10 @@ export const APP_DEVICES = ['steam_deck'] as const;
 export const DEVICES = ['desktop', 'mobile', 'tablet', 'steam_deck'] as const;
 export const OSES = ['windows', 'macos', 'ios', 'android', 'linux', 'other'] as const;
 export const BROWSERS = ['chrome', 'safari', 'firefox', 'edge', 'opera', 'other'] as const;
+/** `context.system.cpu_arch` values. */
+export const CPU_ARCHITECTURES = ['x64', 'x86', 'arm64', 'arm', 'other'] as const;
+/** `context.system.graphics_api` values. */
+export const GRAPHICS_APIS = ['d3d11', 'd3d12', 'vulkan', 'metal', 'opengl', 'opengles', 'webgl', 'webgl2', 'webgpu', 'other'] as const;
 
 /** `context.app`: the build that sent the event. */
 export interface AppInfo {
@@ -28,6 +32,47 @@ export interface AppInfo {
   engine?: (typeof APP_ENGINES)[number];
   /** `steam_deck` on a Steam Deck. In app mode the SDK sets it when the environment variable `SteamDeck` is `1`. */
   device?: (typeof APP_DEVICES)[number];
+  /**
+   * The Steam App ID of this build (P-2905), for example `"480"`: 1 to 10
+   * digits. A whole number also works (480 is sent as `"480"`). A bad value
+   * is dropped with one warning; the event and the other app fields are kept.
+   */
+  store_app_id?: string | number;
+  /** The engine version, 1 to 32 characters of letters, digits, . _ + - and space, for example `33.2.1`. */
+  engine_version?: string;
+}
+
+/**
+ * `context.screen` in app mode: the primary screen. Node.js cannot read it;
+ * an Electron app can pass the values of `screen.getPrimaryDisplay()`.
+ */
+export interface ScreenInfo {
+  /** Width in pixels, an integer 1 to 100000. */
+  width?: number;
+  /** Height in pixels, an integer 1 to 100000. */
+  height?: number;
+  /** The screen DPI, 1 to 10000 (rounded to an integer). */
+  dpi?: number;
+  /** The refresh rate in Hz, 1 to 1000 (rounded to two decimals). */
+  refresh_rate?: number;
+}
+
+/** `context.system` in app mode: read once by the SDK (sdks/SPEC.md "Device details"). */
+export interface SystemInfo {
+  /** The numeric OS version: Windows `10.0.22631`, macOS `14.5`, Linux `6.5.0`. */
+  os_version?: string;
+  /** The CPU model name, 1 to 128 characters. */
+  cpu?: string;
+  cpu_arch?: (typeof CPU_ARCHITECTURES)[number];
+  /** Logical processors, 1 to 1024. */
+  cpu_cores?: number;
+  /** Physical memory in MB (1 MB = 1048576 bytes), 1 to 16777216. */
+  memory_mb?: number;
+  gpu?: string;
+  gpu_driver?: string;
+  vram_mb?: number;
+  graphics_api?: (typeof GRAPHICS_APIS)[number];
+  device_model?: string;
 }
 
 /**
@@ -133,6 +178,13 @@ export interface AnalyticsOptions {
   sessionId?: string;
   /** App mode: `context.locale` on every event. */
   locale?: string;
+  /**
+   * App mode: the primary screen, sent as `context.screen` on every event.
+   * Node.js cannot read it. In Electron, pass the values of
+   * `screen.getPrimaryDisplay()`. A value outside the rules is dropped with
+   * one warning; the other values are kept.
+   */
+  screen?: ScreenInfo;
   /** Send when the queue has this many events. Default 20, at most 100 (server) or 50 (app). */
   flushAt?: number;
   /** Send at least this often, in ms. Default 10000, from 1000 to 300000. */

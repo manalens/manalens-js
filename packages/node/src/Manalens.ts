@@ -1,12 +1,14 @@
 import { EventQueue } from './queue/index.js';
-import { ValidationError, checkApp, isUUID, validateAppEvent, validateServerEvent } from './validators/index.js';
+import { STORE_APP_ID, ValidationError, checkApp, isUUID, validateAppEvent, validateServerEvent } from './validators/index.js';
+import { cleanScreen, readSystemInfo, utcOffset } from './device.js';
 import { compact, eventsUrl, isoTimestamp, linkUrl, randomUUID } from './utils/index.js';
 import { apiKeyPrefix, isWellFormedKey, publishableKeyPrefix, secretKeyPrefix } from './utils/keys.js';
-import type { AnalyticsOptions, AppContext, AppInfo, IdentifyCall, LinkCall, LinkResult, Logger, Mode, ServerContext, TraitsCall, TrackCall, WireEvent } from './types/index.js';
+import type { AnalyticsOptions, AppContext, AppInfo, IdentifyCall, LinkCall, LinkResult, Logger, Mode, ScreenInfo, ServerContext, SystemInfo, TraitsCall, TrackCall, WireEvent } from './types/index.js';
 
 /** Keep equal to package.json `version` (a unit test checks it). */
 export const SDK_VERSION = '0.5.0';
-export const LIBRARY_NAME = '@manalens/node';
+/** `context.library_name`, like `Manalens Web SDK` and `Manalens Godot SDK`. */
+export const LIBRARY_NAME = 'Manalens Node SDK';
 const SESSION_TIMEOUT_MS = 30 * 60_000;
 /** A session is never older than this: the collector's session rule does not use a client session of more than 24 hours. */
 const SESSION_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -21,6 +23,22 @@ export const PROTECTED_TRAITS: readonly string[] = ['email', 'itch_user_id', 'st
 const STEAM_TICKET = /^(?:[0-9a-fA-F]{2}){16,2048}$/;
 /** link() waits for a 429 Retry-After of at most this many seconds, once. */
 const LINK_MAX_RETRY_AFTER_S = 60;
+
+/**
+ * `app.store_app_id` as the collector takes it: a whole number becomes a
+ * string (480 is "480"). A value that is not 1 to 10 digits is dropped and
+ * the other app fields are kept, as the collector does. `onDrop` is called
+ * for a dropped value. Any other value goes to checkApp as it is.
+ */
+function normalizeApp<T>(app: T, onDrop: () => void): T {
+  if (!app || typeof app !== 'object' || Array.isArray(app) || !('store_app_id' in app)) return app;
+  const { store_app_id: value, ...rest } = app as Record<string, unknown>;
+  if (value === undefined) return rest as T;
+  const text = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
+  if (typeof text === 'string' && STORE_APP_ID.test(text)) return { ...rest, store_app_id: text } as T;
+  onDrop();
+  return rest as T;
+}
 
 /**
  * Check the key against the mode (the collector's key rules, see utils/keys.ts).
@@ -82,6 +100,9 @@ export class Manalens {
   private readonly timeout: number;
   private readonly warn: Logger;
   private warnedProtectedTraits = false;
+  private warnedStoreAppId = false;
+  private readonly screen?: ScreenInfo;
+  private readonly system?: SystemInfo;
 
   constructor(key: string, options: AnalyticsOptions) {
     if (!options || typeof options !== 'object') throw new Error('options with endpoint are required');
@@ -98,8 +119,9 @@ export class Manalens {
     this.log = options.debug ? message => logger(`[manalens] ${message}`) : () => {};
 
     if (options.app !== undefined) {
-      try { checkApp(options.app, 'app'); } catch (error) { throw new Error((error as Error).message); }
-      this.app = { ...options.app };
+      const app = normalizeApp(options.app, () => this.warnStoreAppId());
+      try { checkApp(app, 'app'); } catch (error) { throw new Error((error as Error).message); }
+      this.app = { ...app };
     }
     if (mode === 'app') {
       if (!this.app) throw new Error('app mode needs the app option, for example { platform: "windows" }');
@@ -108,6 +130,12 @@ export class Manalens {
       if (options.anonymousId !== undefined && !isUUID(options.anonymousId)) throw new Error('anonymousId must be a UUID');
       this.anonymousId = options.anonymousId ?? randomUUID();
       this.locale = options.locale;
+      // Device details (sdks/SPEC.md "Device details"): read once, the same on every event.
+      const system = readSystemInfo();
+      if (Object.keys(system).length) this.system = system;
+      const { screen, dropped } = cleanScreen(options.screen);
+      if (dropped.length) this.warn(`the screen option: ${dropped.join(', ')} not sent (width and height 1 to 100000, dpi 1 to 10000, refresh_rate 1 to 1000)`);
+      this.screen = screen;
     }
     this.sessionId = options.sessionId;
     this.fixedSession = options.sessionId !== undefined;
@@ -277,7 +305,7 @@ export class Manalens {
     };
     if (this.mode === 'server') {
       const context = (call.context ?? {}) as ServerContext;
-      const app = context.app ?? this.app;
+      const app = context.app !== undefined ? normalizeApp(context.app, () => this.warnStoreAppId()) : this.app;
       const wireContext = compact({
         ip: context.ip,
         user_agent: context.userAgent,
@@ -305,12 +333,21 @@ export class Manalens {
       anonymous_id: call.anonymousId ?? this.anonymousId,
       session_id: call.sessionId ?? this.session(now),
       context: compact({
-        app: context.app ?? this.app,
+        app: context.app !== undefined ? normalizeApp(context.app, () => this.warnStoreAppId()) : this.app,
         locale: context.locale ?? this.locale,
+        ...utcOffset(new Date(now)),
         library_name: LIBRARY_NAME,
         library_version: SDK_VERSION,
+        screen: this.screen,
+        system: this.system,
       }),
     });
+  }
+
+  private warnStoreAppId(): void {
+    if (this.warnedStoreAppId) return;
+    this.warnedStoreAppId = true;
+    this.warn('app.store_app_id is ignored (it must be the Steam App ID: 1 to 10 digits). Events are sent without it');
   }
 
   /**

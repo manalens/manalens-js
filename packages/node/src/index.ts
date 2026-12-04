@@ -21,6 +21,8 @@ export type {
   AppInfo,
   ServerContext,
   AppContext,
+  ScreenInfo,
+  SystemInfo,
   Properties,
   PropertyValue,
   Logger,
