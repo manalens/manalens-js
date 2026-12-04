@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { Manalens, sdkCookieName, SDK_COOKIES, anonymousIdCookie, ensureAnonymousId, ANONYMOUS_ID_MAX_AGE_SECONDS, SDK_VERSION, APP_PLATFORMS, APP_STOREFRONTS, APP_ENGINES, APP_DEVICES } from '../dist/esm/index.js';
+import { Manalens, sdkCookieName, consentCookieName, SDK_COOKIES, anonymousIdCookie, ensureAnonymousId, ANONYMOUS_ID_MAX_AGE_SECONDS, SDK_VERSION, APP_PLATFORMS, APP_STOREFRONTS, APP_ENGINES, APP_DEVICES } from '../dist/esm/index.js';
 import { retryDelay, parseRetryAfter, isRetryableStatus, refusedEvents } from '../dist/esm/queue/index.js';
 import { isWellFormedKey, keyChecksum } from '../dist/esm/utils/keys.js';
 import { setSystemInfoReader, systemInfo, osVersion, cleanText, cleanScreen, utcOffset } from '../dist/esm/device.js';
@@ -657,6 +657,17 @@ test('sdkCookieName and SDK_COOKIES: the fixed web SDK cookie names, without a k
   assert.throws(() => sdkCookieName('toString'), TypeError);
 });
 
+test('consentCookieName: the per-project saved consent of the web SDK, mn_<FNV-1a hash of the key>_consent (P-2980)', () => {
+  // FNV-1a 32-bit reference values ('a', 'foobar'), and the web SDK's storageKey() for a real key shape.
+  assert.equal(consentCookieName('a'), 'mn_e40c292c_consent');
+  assert.equal(consentCookieName('foobar'), 'mn_bf9cf968_consent');
+  assert.equal(consentCookieName('mana_pk_VK9kThkmTFzjf9VNY2cP8yklqimVKuycRRkuKuoaWZE001qHAtR'), 'mn_42df990d_consent');
+  assert.match(consentCookieName(PUBLISHABLE), /^mn_[0-9a-f]{8}_consent$/);
+  assert.notEqual(consentCookieName('mana_pk_one'), consentCookieName('mana_pk_two'), 'one name per project');
+  assert.ok(!Object.values(SDK_COOKIES).some(name => name.endsWith('_consent')), 'not a fixed identity cookie');
+  for (const key of [undefined, null, '', '   ', 42]) assert.throws(() => consentCookieName(key), TypeError, String(key));
+});
+
 const SERVER_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -696,6 +707,42 @@ const fakeResponse = (headers = {}) => {
   const map = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
   return { map, headersSent: false, getHeader: name => map.get(name.toLowerCase()), setHeader(name, value) { map.set(name.toLowerCase(), value); return this; } };
 };
+
+test('anonymousIdCookie requireConsent: only with the project\'s saved consent, not with Global Privacy Control; opt-out still wins', () => {
+  const KEY = 'mana_pk_VK9kThkmTFzjf9VNY2cP8yklqimVKuycRRkuKuoaWZE001qHAtR';
+  const consent = 'mn_42df990d_consent=1';
+  const none = { anonymousId: undefined, setCookie: undefined };
+  assert.deepEqual(anonymousIdCookie({ requireConsent: true, publishableKey: KEY, cookieHeader: `mn_anonymous_id=${SERVER_ID}` }), none, 'no consent: no refresh');
+  assert.deepEqual(anonymousIdCookie({ requireConsent: true, publishableKey: KEY }), none, 'no consent: no new ID');
+  assert.deepEqual(anonymousIdCookie({ requireConsent: true, publishableKey: KEY, cookieHeader: `mn_anonymous_id=${SERVER_ID}; ${consentCookieName('mana_pk_other')}=1` }), none, 'another project\'s consent is not used');
+  assert.deepEqual(anonymousIdCookie({ requireConsent: true, publishableKey: KEY, cookieHeader: `mn_anonymous_id=${SERVER_ID}; mn_42df990d_consent=0` }), none);
+  const kept = anonymousIdCookie({ requireConsent: true, publishableKey: KEY, cookieHeader: `mn_anonymous_id=${SERVER_ID}; ${consent}` });
+  assert.deepEqual(kept, { anonymousId: SERVER_ID, setCookie: `mn_anonymous_id=${SERVER_ID}; Path=/; Max-Age=31536000; SameSite=Lax; Secure` });
+  assert.match(anonymousIdCookie({ requireConsent: true, publishableKey: KEY, cookieHeader: consent }).anonymousId, UUID_V4, 'consent: a new ID');
+  assert.deepEqual(anonymousIdCookie({ requireConsent: true, publishableKey: KEY, globalPrivacyControl: true, cookieHeader: `mn_anonymous_id=${SERVER_ID}; ${consent}` }), none, 'GPC: the saved consent is not used');
+  assert.deepEqual(anonymousIdCookie({ requireConsent: true, publishableKey: KEY, cookieHeader: `mn_anonymous_id=${SERVER_ID}; ${consent}; mn_opt_out=true` }), none);
+  // Without requireConsent, nothing changes: no consent needed, GPC ignored (as the web SDK without consent mode).
+  assert.equal(anonymousIdCookie({ publishableKey: KEY, globalPrivacyControl: true, cookieHeader: `mn_anonymous_id=${SERVER_ID}` }).anonymousId, SERVER_ID);
+  for (const publishableKey of [undefined, '', ' ']) assert.throws(() => anonymousIdCookie({ requireConsent: true, publishableKey }), TypeError, String(publishableKey));
+});
+
+test('ensureAnonymousId requireConsent: reads the consent cookie and the Sec-GPC header of the request', () => {
+  const KEY = 'mana_pk_VK9kThkmTFzjf9VNY2cP8yklqimVKuycRRkuKuoaWZE001qHAtR';
+  const options = { requireConsent: true, publishableKey: KEY };
+  const without = fakeResponse({ 'set-cookie': 'a=1' });
+  assert.equal(ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}` }, secure: true }, without, options), undefined);
+  assert.equal(without.getHeader('set-cookie'), 'a=1', 'nothing added without consent');
+  const granted = fakeResponse();
+  assert.equal(ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}; mn_42df990d_consent=1` }, secure: true }, granted, options), SERVER_ID);
+  assert.deepEqual(granted.getHeader('set-cookie'), [`mn_anonymous_id=${SERVER_ID}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`]);
+  const gpc = fakeResponse();
+  assert.equal(ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}; mn_42df990d_consent=1`, 'sec-gpc': '1' }, secure: true }, gpc, options), undefined);
+  assert.equal(gpc.getHeader('set-cookie'), undefined);
+  const overridden = fakeResponse();
+  assert.equal(ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}; mn_42df990d_consent=1`, 'sec-gpc': '1' }, secure: true }, overridden, { ...options, globalPrivacyControl: false }), SERVER_ID);
+  const plain = fakeResponse();
+  assert.equal(ensureAnonymousId({ headers: { cookie: `mn_anonymous_id=${SERVER_ID}`, 'sec-gpc': '1' }, secure: true }, plain), SERVER_ID, 'GPC alone changes nothing without requireConsent');
+});
 
 test('ensureAnonymousId: appends to Set-Cookie without clobbering other cookies, and replaces its own header on a second call', () => {
   const res = fakeResponse({ 'Set-Cookie': 'session=abc; Path=/; HttpOnly' });
@@ -751,9 +798,11 @@ test('@manalens/node/cookies: the cookie helpers without the SDK, with no node: 
   const esm = await import('@manalens/node/cookies');
   assert.equal(esm.anonymousIdCookie, anonymousIdCookie);
   assert.deepEqual(esm.SDK_COOKIES, SDK_COOKIES);
+  assert.equal(esm.consentCookieName, consentCookieName);
   const { createRequire } = await import('node:module');
   const cjs = createRequire(import.meta.url)('@manalens/node/cookies');
   assert.equal(cjs.anonymousIdCookie({ cookieHeader: `mn_anonymous_id=${SERVER_ID}` }).anonymousId, SERVER_ID);
+  assert.equal(cjs.consentCookieName('a'), 'mn_e40c292c_consent');
   for (const file of ['cookies.js', 'anonymous-id-cookie.js', 'cookie-name.js']) {
     const code = readFileSync(new URL(`../dist/esm/${file}`, import.meta.url), 'utf8');
     assert.ok(!/from ['"]node:|require\(['"]node:/.test(code), file);

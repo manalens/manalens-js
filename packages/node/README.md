@@ -141,6 +141,18 @@ const anonymousId = req.cookies[SDK_COOKIES.anonymousId];
 
 Sending `getAnonymousId()` from the page with the request is better when you can. See https://docs.manalens.dev/sdks/server#read-the-anonymous-id-from-the-cookie.
 
+The web SDK's saved consent (consent mode, `requireConsent: true`) is per
+project: `mn_<hash>_consent=1`, where `<hash>` is a hash of the publishable
+key. `consentCookieName(publishableKey)` gives the name. The web SDK keeps it
+in localStorage, and as a cookie only with `crossSubdomainCookies`, so only
+then does your server see it.
+
+```js
+import { consentCookieName } from '@manalens/node';
+
+const consented = req.cookies[consentCookieName('mana_pk_...')] === '1';
+```
+
 ## Set the anonymous ID cookie on your server
 
 Safari keeps a cookie that JavaScript writes for at most 7 days, so the web
@@ -154,7 +166,7 @@ SDK (snippet: `data-server-cookie="true"`), so the SDK only reads it.
   stay) and returns the anonymous ID. `secure` defaults to whether the
   request came over HTTPS (`req.secure`, a TLS socket or
   `X-Forwarded-Proto: https`).
-- `anonymousIdCookie({ cookieHeader, secure, domain, maxAgeSeconds })`: any
+- `anonymousIdCookie({ cookieHeader, secure, domain, maxAgeSeconds, requireConsent, publishableKey, globalPrivacyControl })`: any
   framework. Returns `{ anonymousId, setCookie }`, where `setCookie` is the
   `Set-Cookie` header value. `secure` defaults to true.
 
@@ -167,6 +179,27 @@ is not `HttpOnly`: the web SDK reads it. After `optOut()` in the browser
 (`mn_opt_out=true`), nothing is made or refreshed and both return undefined
 for the ID. The cookie is only in the response: in the same request, use the
 returned ID.
+
+Consent mode: if the web SDK runs with `requireConsent: true`, pass
+`requireConsent: true` and your `publishableKey` to `ensureAnonymousId()` or
+`anonymousIdCookie()`. The cookie is then made or refreshed only when the
+request has the project's saved consent (`mn_<hash>_consent=1`), and not
+with Global Privacy Control on (`ensureAnonymousId()` reads the `Sec-GPC`
+header; for `anonymousIdCookie()`, pass `globalPrivacyControl`). Without
+consent, both return undefined for the ID. The server sees the consent only
+when the web SDK has `crossSubdomainCookies` on. Without it, the server sets
+nothing, and the web SDK stores the ID itself after `setConsent(true)`.
+
+```js
+app.use((req, res, next) => {
+  req.anonymousId = ensureAnonymousId(req, res, {
+    domain: 'example.com',
+    requireConsent: true,
+    publishableKey: process.env.MANALENS_PUBLISHABLE_KEY,
+  });
+  next();
+});
+```
 
 `@manalens/node/cookies` has these helpers and the cookie names without the
 rest of the SDK and without Node.js imports, so it runs in edge runtimes too.
