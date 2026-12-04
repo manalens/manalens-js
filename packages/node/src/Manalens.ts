@@ -6,7 +6,7 @@ import { apiKeyPrefix, isWellFormedKey, publishableKeyPrefix, secretKeyPrefix } 
 import type { AnalyticsOptions, AppContext, AppInfo, IdentifyCall, LinkCall, LinkResult, Logger, Mode, ScreenInfo, ServerContext, SystemInfo, TraitsCall, TrackCall, WireEvent } from './types/index.js';
 
 /** Keep equal to package.json `version` (a unit test checks it). */
-export const SDK_VERSION = '0.6.0';
+export const SDK_VERSION = '0.7.0';
 /** `context.library_name`, like `Manalens Web SDK` and `Manalens Godot SDK`. */
 export const LIBRARY_NAME = 'Manalens Node SDK';
 const SESSION_TIMEOUT_MS = 30 * 60_000;
