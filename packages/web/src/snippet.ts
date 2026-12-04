@@ -21,6 +21,8 @@ if (typeof document !== 'undefined') {
       // data-server-cookie="true": the site's server sets mn_anonymous_id; the SDK only reads it.
       serverCookie: script?.dataset.serverCookie === 'true',
       requireConsent: script?.dataset.requireConsent === 'true',
+      // data-allow-automation="true": keep events from automated browsers (your own end-to-end tests only).
+      ...(script?.dataset.allowAutomation === 'true' ? { allowAutomation: true } : {}),
       // data-auto-pageviews="false": no automatic page views; call page() yourself.
       autoPageviews: script?.dataset.autoPageviews !== 'false',
       // data-store-clicks="false": no store_click events for clicks on Steam store links.

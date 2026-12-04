@@ -111,6 +111,48 @@ test('ESM SDK sends page and custom events with first-party identity to a local 
   }
 });
 
+test('an automated browser sends context.automation detected, and allowAutomation sends allowed (P-2976)', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+  for (const [name, setup] of [
+    ['navigator.webdriver', () => { globalThis.navigator.webdriver = true; }],
+    ['PhantomJS', ({ window }) => { window.callPhantom = () => {}; }],
+    ['Nightmare', ({ window }) => { window.__nightmare = {}; }],
+    ['Cypress', ({ window }) => { window.Cypress = {}; }],
+  ]) {
+    setup(browser());
+    const sent = [];
+    globalThis.fetch = collector(sent);
+    const sdk = new Analytics({ publishableKey: 'mana_pk_example', endpoint: 'https://collect.example', flushIntervalMs: 60000 });
+    try {
+      sdk.track('signup_completed');
+      await sdk.flush();
+      const events = eventsOf(sent);
+      assert.ok(events.length >= 1, name);
+      assert.ok(events.every(event => event.context.automation === 'detected'), name);
+    } finally { sdk.destroy(); }
+  }
+  browser();
+  const sent = [];
+  globalThis.fetch = collector(sent);
+  const sdk = new Analytics({ publishableKey: 'mana_pk_example', endpoint: 'https://collect.example', flushIntervalMs: 60000 });
+  try {
+    sdk.track('signup_completed');
+    await sdk.flush();
+    assert.ok(eventsOf(sent).every(event => !('automation' in event.context)), 'a normal browser sends no automation key');
+  } finally { sdk.destroy(); }
+  globalThis.navigator.webdriver = true;
+  const allowedSent = [];
+  globalThis.fetch = collector(allowedSent);
+  const allowed = new Analytics({ publishableKey: 'mana_pk_example', endpoint: 'https://collect.example', flushIntervalMs: 60000, allowAutomation: true });
+  try {
+    allowed.track('signup_completed');
+    await allowed.flush();
+    assert.ok(eventsOf(allowedSent).length >= 1 && eventsOf(allowedSent).every(event => event.context.automation === 'allowed'), 'allowAutomation keeps the events of an end-to-end test');
+  } finally { allowed.destroy(); }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('an Android app referrer such as YouTube is kept as android-app://<package>', async () => {
   const { document } = browser('https://example.com/');
   document.referrer = 'android-app://com.google.android.youtube/';

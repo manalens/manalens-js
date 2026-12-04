@@ -67,6 +67,8 @@ export interface AnalyticsEvent {
     system?: SystemInfo;
     /** The IANA time zone, for example `Europe/Berlin`. */
     timezone?: string;
+    /** `detected`: an automated browser (see automation.ts); `allowed`: the allowAutomation option is on. */
+    automation?: 'detected' | 'allowed';
   };
   properties: Record<string, string | number | boolean | null>;
   /** Persistent first-party browser ID (UUID). Absent only in consent mode before consent. */
@@ -126,6 +128,14 @@ export interface AnalyticsOptions {
    * setConsent(true). For sites behind a consent banner (e.g. EU visitors).
    */
   requireConsent?: boolean;
+  /**
+   * Keep events from automated browsers, default false. Manalens drops events
+   * from WebDriver (Selenium, Puppeteer, Playwright), PhantomJS, Nightmare and
+   * Cypress, and from bot user agents such as HeadlessChrome. Set this only in
+   * the build that your own end-to-end tests load, to see their events.
+   * Snippet: data-allow-automation="true".
+   */
+  allowAutomation?: boolean;
   /**
    * Send page views automatically, default true: the first page on load, and
    * each client-side navigation (history.pushState / replaceState when the
