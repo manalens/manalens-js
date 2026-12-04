@@ -124,7 +124,7 @@ export interface AnalyticsOptions {
   serverCookie?: boolean;
   /**
    * Consent mode, default false. When true, no cookie or localStorage is read
-   * or written (except the saved consent `mn_consent` and the opt-out flag),
+   * or written (except the saved consent `mn_<hash>_consent` and the opt-out flag),
    * and events carry no anonymous_id / session_id / user_id, until
    * setConsent(true). setConsent(true) saves the consent for one year, so
    * later page loads start with consent. With Global Privacy Control on

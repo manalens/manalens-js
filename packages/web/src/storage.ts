@@ -34,8 +34,6 @@ export const IDENTITY_KEYS = {
   sessionId: `${PREFIX}_session_id`,
   userId: `${PREFIX}_user_id`,
   optOut: `${PREFIX}_opt_out`,
-  /** A consent granted with setConsent(true) in consent mode (P-2980). */
-  consent: `${PREFIX}_consent`,
 } as const;
 
 /**

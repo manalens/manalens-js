@@ -174,19 +174,30 @@ export function writeOptOut(key: string, optedOut: boolean, crossSubdomain: bool
 }
 
 /**
- * Saved consent (P-2980): `mn_consent=1`, a one-year cookie plus a
- * localStorage copy, like the opt-out flag. Written by setConsent(true) in
- * consent mode, removed by setConsent(false) and optOut().
+ * Saved consent (P-2980): `mn_<hash>_consent=1`, per project (the key has the
+ * hash of the publishable key), so the consent of another project is never
+ * read. Written by setConsent(true) in consent mode, removed by
+ * setConsent(false) and optOut().
+ *
+ * Where it is kept follows the visitor ID cookie rule:
+ * - localStorage always. It belongs to this origin only, so another host
+ *   cannot write it.
+ * - A one-year cookie only with crossSubdomainCookies, on the apex domain
+ *   when the browser accepts one (subdomains of the site then share the
+ *   consent, as they share the visitor ID). Without the option the cookie is
+ *   never written or read: a page cannot tell a cookie of its own host from a
+ *   cookie that another subdomain set on the parent domain.
  */
-export function readConsent(key: string): boolean {
-  return getCookie(key) === '1' || readLocal(key) === '1';
+export function readConsent(key: string, crossSubdomain: boolean): boolean {
+  return readLocal(key) === '1' || (crossSubdomain && getCookie(key) === '1');
 }
 
 export function writeConsent(key: string, granted: boolean, crossSubdomain: boolean): void {
   if (!granted) { removeCookie(key); removeLocal(key); return; }
-  const domain = identityCookieDomain(crossSubdomain);
-  setCookie(key, '1', { maxAge: ONE_YEAR_SECONDS, ...(domain ? { domain } : {}) });
   writeLocal(key, '1');
+  if (!crossSubdomain) return;
+  const domain = identityCookieDomain(true);
+  setCookie(key, '1', { maxAge: ONE_YEAR_SECONDS, ...(domain ? { domain } : {}) });
 }
 
 /** Test hook: forget page-lifetime memory, as a new page load would. */

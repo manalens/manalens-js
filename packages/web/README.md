@@ -124,7 +124,7 @@ queue, the first open, the game session state) has a key with
 | `mn_session_id` | cookie, else localStorage, else memory | 30 minutes of inactivity, and at most 24 hours from the start of the session | `session_id` on each event |
 | `mn_user_id` | cookie (browser session); sessionStorage on an installed-app page | Until the browser or app closes, or `reset()` | `user_id` set by `identify()` |
 | `mn_opt_out` | cookie and localStorage | 1 year | Set by `optOut()`, removed by `optIn()` |
-| `mn_consent` | cookie and localStorage | 1 year | Consent mode only: set by `setConsent(true)` (and `optIn()`), removed by `setConsent(false)` and `optOut()`. See [Optional consent mode](#optional-consent-mode) |
+| `mn_<hash>_consent` | localStorage, and a cookie only with `crossSubdomainCookies` | 1 year | Consent mode only, per project: set by `setConsent(true)` (and `optIn()`), removed by `setConsent(false)` and `optOut()`. See [Optional consent mode](#optional-consent-mode) |
 | `mn_<hash>_first_open` | localStorage, else memory | Until `optOut()` or `setConsent(false)` | Game mode only: the time of the first `game_open` |
 | `mn_<hash>_version` | localStorage | Until `optOut()` or `setConsent(false)` | Game mode only: the `app_version` and `build` of the last start, for `game_updated` |
 | `mn_<hash>_game_state` | localStorage | While a game session is open; removed on `pagehide`, `shutdown()`, `destroy()`, `reset()`, `optOut()` and `setConsent(false)` | Game mode only: one entry per open tab (session ID, last write time, focus, build, version), for `game_crash` |
@@ -656,13 +656,20 @@ that shows a consent banner before analytics storage, should set
 `requireConsent: true` (snippet: `data-require-consent="true"`). Then:
 
 - Until consent, the SDK reads and writes no cookies or localStorage, except
-  the saved consent (`mn_consent`) and the opt-out flag (`mn_opt_out`), which
+  the saved consent (`mn_<hash>_consent`) and the opt-out flag (`mn_opt_out`), which
   it reads at start. Page and track events are still sent, with no
   `anonymous_id`, `session_id` or `user_id`.
 - An `identify()` or `traits()` call made before consent is held in memory and
   sent when consent is granted. `link()` sends nothing before consent.
 - `setConsent(true)` creates or restores the persistent ID and saves the
-  consent in `mn_consent` (cookie and localStorage, one year). Later page
+  consent for one year in `mn_<hash>_consent`, a key of this project only
+  (another project on the domain does not see it). It is kept in
+  localStorage, which only this origin can write. With
+  `crossSubdomainCookies` (the default) it is also a cookie with the same
+  scope as the `mn_anonymous_id` cookie, so subdomains of your site share it
+  as they share the visitor ID. With `crossSubdomainCookies: false` the SDK
+  never writes or reads a consent cookie, so a cookie that another subdomain
+  set on the parent domain is never taken as consent. Later page
   loads start with consent, without a call. Your page can still call
   `setConsent()` on each load to override it, for example from your consent
   manager.

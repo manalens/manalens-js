@@ -3800,14 +3800,21 @@ test('outbound_click: outboundClicks: false, data-outbound-clicks="false", optOu
 
 // P-2980: saved consent, optOut() / optIn() as setConsent(), Global Privacy Control.
 
-test('saved consent: setConsent(true) in consent mode saves mn_consent, so the next load starts with consent; setConsent(false) deletes it', async t => {
+/** The per-project consent key, `mn_<FNV-1a hash of the publishable key>_consent`, as in storage.ts. */
+function consentKey(publishableKey) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < publishableKey.length; i++) { hash ^= publishableKey.charCodeAt(i); hash = Math.imul(hash, 0x01000193); }
+  return `mn_${(hash >>> 0).toString(16).padStart(8, '0')}_consent`;
+}
+
+test('saved consent: setConsent(true) in consent mode saves mn_<hash>_consent, so the next load starts with consent; setConsent(false) deletes it', async t => {
   const jar = cookieJar(); const local = memoryStorage();
   browser('https://consent-saved.com/', { jar, local });
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
   let sdk = make({ publishableKey: 'mana_pk_saved', requireConsent: true });
   try {
     sdk.setConsent(true);
-    assert.equal(jar.read('mn_consent'), '1'); assert.equal(local.stored.get('mn_consent'), '1');
+    assert.equal(jar.read(consentKey('mana_pk_saved')), '1'); assert.equal(local.stored.get(consentKey('mana_pk_saved')), '1');
     const first = await firstEvent(sdk, sent);
     sdk.destroy();
     sdk = make({ publishableKey: 'mana_pk_saved', requireConsent: true });
@@ -3815,7 +3822,7 @@ test('saved consent: setConsent(true) in consent mode saves mn_consent, so the n
     assert.equal(next.anonymous_id, first.anonymous_id, 'the next load starts with consent, without setConsent()');
     // A page can still override it.
     sdk.setConsent(false);
-    assert.equal(jar.read('mn_consent'), undefined); assert.equal(local.stored.has('mn_consent'), false);
+    assert.equal(jar.read(consentKey('mana_pk_saved')), undefined); assert.equal(local.stored.has(consentKey('mana_pk_saved')), false);
     const withdrawn = await firstEvent(sdk, sent);
     assert.equal(withdrawn.anonymous_id, undefined);
     sdk.destroy();
@@ -3830,11 +3837,11 @@ test('saved consent: nothing is saved without requireConsent, or while opted out
   t.mock.method(globalThis, 'fetch', collector([]));
   const plain = make({ publishableKey: 'mana_pk_plain' });
   plain.setConsent(true); plain.destroy();
-  assert.equal(jar.read('mn_consent'), undefined); assert.equal(local.stored.has('mn_consent'), false);
+  assert.equal(jar.read(consentKey('mana_pk_plain')), undefined); assert.equal(local.stored.has(consentKey('mana_pk_plain')), false);
   const consent = make({ publishableKey: 'mana_pk_plain', requireConsent: true });
   consent.optOut(); consent.setConsent(true);
   assert.equal(consent.isOptedOut(), true, 'setConsent(true) does not lift an opt-out');
-  assert.equal(jar.read('mn_consent'), undefined, 'no consent saved while opted out');
+  assert.equal(jar.read(consentKey('mana_pk_plain')), undefined, 'no consent saved while opted out');
   consent.destroy();
 });
 
@@ -3849,7 +3856,7 @@ test('Global Privacy Control: a saved consent is not used; setConsent(true) on t
     sdk = make({ publishableKey: 'mana_pk_gpc', requireConsent: true });
     const before = await firstEvent(sdk, sent);
     assert.equal(before.anonymous_id, undefined, 'GPC wins over the saved consent');
-    assert.equal(jar.read('mn_consent'), '1', 'the saved consent is kept');
+    assert.equal(jar.read(consentKey('mana_pk_gpc')), '1', 'the saved consent is kept');
     sdk.setConsent(true);
     const after = await firstEvent(sdk, sent);
     assert.match(after.anonymous_id, uuid, 'an explicit setConsent(true) grants');
@@ -3868,7 +3875,7 @@ test('optOut() is setConsent(false) and stops all sending; optIn() is setConsent
   try {
     sdk.setConsent(true); await firstEvent(sdk, sent);
     sdk.optOut();
-    assert.equal(jar.read('mn_consent'), undefined, 'optOut() deletes the saved consent');
+    assert.equal(jar.read(consentKey('mana_pk_optin')), undefined, 'optOut() deletes the saved consent');
     assert.equal(jar.read('mn_opt_out'), 'true');
     const count = sent.length;
     sdk.track('no_id_event'); await sdk.flush();
@@ -3879,7 +3886,7 @@ test('optOut() is setConsent(false) and stops all sending; optIn() is setConsent
     assert.equal(sent.length, count, 'the opt-out persists');
     sdk.optIn();
     assert.equal(sdk.isOptedOut(), false);
-    assert.equal(jar.read('mn_consent'), '1', 'optIn() saves the consent in consent mode');
+    assert.equal(jar.read(consentKey('mana_pk_optin')), '1', 'optIn() saves the consent in consent mode');
     assert.match((await firstEvent(sdk, sent)).anonymous_id, uuid, 'optIn() grants consent');
   } finally { sdk.destroy(); }
 });
@@ -3941,4 +3948,62 @@ test('game mode: game_updated waits for consent; setConsent(false) and optOut() 
     sdk.optOut();
     assert.equal(local.stored.has(key), false, 'optOut() deletes it');
   } finally { sdk.destroy(); }
+});
+
+test('saved consent is per project: the consent of another project, or the old fixed name mn_consent, is not consent', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://two-projects.com/', { jar, local });
+  t.mock.method(globalThis, 'fetch', collector([]));
+  const a = make({ publishableKey: 'mana_pk_project_a', requireConsent: true });
+  a.setConsent(true); a.destroy();
+  assert.equal(local.stored.get(consentKey('mana_pk_project_a')), '1');
+  assert.equal(jar.read(consentKey('mana_pk_project_a')), '1');
+  local.setItem('mn_consent', '1');
+  jar.set('mn_consent=1; path=/');
+  const b = make({ publishableKey: 'mana_pk_project_b', requireConsent: true });
+  try {
+    assert.equal(b.getAnonymousId(), undefined, 'project B has no consent');
+    assert.equal(local.stored.has(consentKey('mana_pk_project_b')), false);
+  } finally { b.destroy(); }
+  const again = make({ publishableKey: 'mana_pk_project_a', requireConsent: true });
+  try { assert.match(again.getAnonymousId(), uuid, 'project A keeps its own consent'); } finally { again.destroy(); }
+});
+
+test('saved consent without crossSubdomainCookies: localStorage only; a consent cookie on the parent domain is not consent', async t => {
+  const key = consentKey('mana_pk_host_only');
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://play.example.com/', { jar, local });
+  t.mock.method(globalThis, 'fetch', collector([]));
+  // Another subdomain (evil.example.com) set the cookie on .example.com.
+  jar.set(`${key}=1; domain=.example.com; path=/; max-age=31536000`);
+  assert.equal(jar.read(key), '1');
+  let sdk = make({ publishableKey: 'mana_pk_host_only', requireConsent: true, crossSubdomainCookies: false });
+  try {
+    assert.equal(sdk.getAnonymousId(), undefined, 'the parent-domain cookie is ignored');
+    const before = jar.writes.length;
+    sdk.setConsent(true);
+    assert.equal(local.stored.get(key), '1');
+    assert.equal(jar.writes.slice(before).some(raw => raw.startsWith(`${key}=1`)), false, 'no consent cookie is written without the option');
+  } finally { sdk.destroy(); }
+  // The same parent-domain cookie with the option on is shared consent, like the visitor ID.
+  const shared = cookieJar();
+  browser('https://play.example.com/', { jar: shared, local: memoryStorage() });
+  shared.set(`${key}=1; domain=.example.com; path=/; max-age=31536000`);
+  sdk = make({ publishableKey: 'mana_pk_host_only', requireConsent: true });
+  try { assert.match(sdk.getAnonymousId(), uuid); } finally { sdk.destroy(); }
+});
+
+test('saved consent and Global Privacy Control: neither a localStorage nor a cookie consent is used', async t => {
+  const key = consentKey('mana_pk_gpc_saved');
+  const jar = cookieJar(); const local = memoryStorage(new Map([[key, '1']]));
+  browser('https://gpc-saved.com/', { jar, local });
+  jar.set(`${key}=1; path=/`);
+  t.mock.method(globalThis, 'fetch', collector([]));
+  globalThis.navigator.globalPrivacyControl = true;
+  const sdk = make({ publishableKey: 'mana_pk_gpc_saved', requireConsent: true });
+  try {
+    assert.equal(sdk.getAnonymousId(), undefined);
+    sdk.setConsent(true);
+    assert.match(sdk.getAnonymousId(), uuid);
+  } finally { sdk.destroy(); delete globalThis.navigator.globalPrivacyControl; }
 });
