@@ -4,15 +4,18 @@ import { attributionContext } from './attribution-contract';
 import { cleanSegments, pageUrlParts } from './url-privacy';
 
 /**
- * The referrer to send: the origin and the path of the page that linked here,
- * without the query and the fragment. Each identifier segment of the path
- * becomes `:id` (url-privacy.ts) and a trailing slash is removed. The browser
- * gives only the origin when the linking page sets a strict Referrer-Policy,
- * and that is the default (strict-origin-when-cross-origin).
+ * The referrer to send: the full URL of the page that linked here. Each
+ * identifier segment of the path becomes `:id` and a trailing slash is
+ * removed. The query and the fragment are cleaned like the page URL
+ * (pageUrlParts): values that look secret, campaign parameters and
+ * tracking.excludeQueryParams are removed; a URL that is too long keeps only
+ * the origin and the path. The browser gives only the origin when the linking
+ * page sets a strict Referrer-Policy, and that is the default
+ * (strict-origin-when-cross-origin).
  */
-export function referrerUrl(ref: URL): string {
+export function referrerUrl(ref: URL, excludedParams: readonly string[] = []): string {
   const path = cleanSegments(ref.pathname).replace(/\/+$/, '');
-  return `${ref.origin}${path}`.slice(0, 1024);
+  return pageUrlParts(ref, path, excludedParams).url;
 }
 
 export function pageContext(pageUrl = location.href, excludedParams: readonly string[] = []): AnalyticsEvent['context'] {
@@ -30,7 +33,7 @@ export function pageContext(pageUrl = location.href, excludedParams: readonly st
       // Android Chrome reports an app's package when a link opens from an app,
       // e.g. android-app://com.google.android.youtube/. The collector classifies it.
       if (ref.protocol === 'android-app:') referrer = `android-app://${ref.host.toLowerCase()}`;
-      else if (ref.hostname !== url.hostname && /^https?:$/.test(ref.protocol)) referrer = referrerUrl(ref);
+      else if (ref.hostname !== url.hostname && /^https?:$/.test(ref.protocol)) referrer = referrerUrl(ref, excludedParams);
     } catch { /* Ignore malformed referrers. */ }
   }
   return {

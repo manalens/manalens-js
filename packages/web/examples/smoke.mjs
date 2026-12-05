@@ -50,7 +50,7 @@ function memoryStorage(stored = new Map()) {
 
 function browser(url = 'https://example.com/pricing?email=private%40example.com&utm_source=Newsletter#secret', { jar = cookieJar(), local = memoryStorage(), localBlocked = false } = {}) {
   const window = new EventTarget();
-  const document = { title: 'Pricing', referrer: 'https://google.com/search?q=private' };
+  const document = { title: 'Pricing', referrer: 'https://google.com/search?q=pirate+game&email=private%40example.com' };
   Object.defineProperty(document, 'cookie', { configurable: true, get: () => jar.get(), set: value => jar.set(value) });
   Object.defineProperty(window, 'localStorage', { configurable: true, get() { if (localBlocked) throw new Error('blocked'); return local; } });
   delete globalThis.localStorage; delete globalThis.sessionStorage;
@@ -92,8 +92,8 @@ test('ESM SDK sends page and custom events with first-party identity to a local 
     assert.equal(events[0].context.page.url, 'https://example.com/pricing#secret');
     assert.equal(events[0].context.page.hash, '#secret');
     assert.ok(!JSON.stringify(events).includes('private'));
-    // The referrer keeps the origin and the path, without the query.
-    assert.equal(events[0].context.referrer, 'https://google.com/search');
+    // The referrer keeps its query without values that look secret (an email).
+    assert.equal(events[0].context.referrer, 'https://google.com/search?q=pirate+game');
     assert.equal(events[0].context.utm_source, 'Newsletter');
     assert.equal(events[0].context.library_name, 'Manalens Web SDK');
     // The clock's UTC offset in minutes, for install matching (P-2489).
@@ -154,15 +154,15 @@ test('an automated browser sends context.automation detected, and allowAutomatio
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('a referrer keeps its path without the query, the fragment, a trailing slash or identifiers', async () => {
+test('a referrer keeps its query and fragment without secrets, campaign or removed parameters, identifiers or a trailing slash', async () => {
   const { document } = browser('https://example.com/');
-  document.referrer = 'https://www.reddit.com/r/IndieDev/comments/1abc2def3gh4ij5kl/my_game/?share_id=xyz#top';
+  document.referrer = 'https://www.reddit.com/r/IndieDev/comments/1abc2def3gh4ij5kl/my_game/?sort=top&utm_source=share&lobby=abc&email=a%40b.c#top';
   const sent = [];
   globalThis.fetch = collector(sent);
-  const sdk = new Analytics({ publishableKey: 'mana_pk_example', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_example', endpoint: 'https://collector.example', flushIntervalMs: 60000, tracking: { excludeQueryParams: ['lobby'] } });
   try {
     await sdk.flush();
-    assert.equal(eventsOf(sent)[0].context.referrer, 'https://www.reddit.com/r/IndieDev/comments/:id/my_game');
+    assert.equal(eventsOf(sent)[0].context.referrer, 'https://www.reddit.com/r/IndieDev/comments/:id/my_game?sort=top#top');
   } finally { sdk.destroy(); }
 });
 
