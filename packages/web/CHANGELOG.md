@@ -1,5 +1,11 @@
 # @manalens/web
 
+## 0.20.0
+
+### Minor Changes
+
+- d39da92: The referrer keeps the path of the page that linked to the site, for example `https://www.reddit.com/r/IndieDev/comments/:id/my_game`. The SDK removes the query, the fragment, and the trailing slash. Each identifier segment of the path becomes `:id`. The browser sends only the origin when the linking page sets a strict `Referrer-Policy`, and that policy is the default.
+
 ## 0.19.0
 
 ### Minor Changes
