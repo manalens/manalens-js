@@ -17,6 +17,8 @@ if (typeof document !== 'undefined') {
       ...(endpoint ? { endpoint } : {}),
       // data-api-endpoint: the base URL of link(), when it is not the endpoint.
       ...(script?.dataset.apiEndpoint ? { apiEndpoint: script.dataset.apiEndpoint } : {}),
+      // data-itch-link="false": no automatic itch.io link; linkItch() still works.
+      ...(script?.dataset.itchLink === 'false' ? { itchLink: false } : {}),
       crossSubdomainCookies: script?.dataset.crossSubdomain !== 'false',
       // data-server-cookie="true": the site's server sets mn_anonymous_id; the SDK only reads it.
       serverCookie: script?.dataset.serverCookie === 'true',

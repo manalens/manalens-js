@@ -104,6 +104,18 @@ export interface AnalyticsOptions {
    */
   apiEndpoint?: string;
   /**
+   * Link the itch.io account of the player automatically, default true. The
+   * SDK reads the itch.io API key from `window.Itch.env.ITCHIO_API_KEY` (the
+   * itch.io app sets it for an HTML5 game) or from `process.env.ITCHIO_API_KEY`
+   * (an Electron or NW.js game with Node access). The itch.io app sets the key
+   * only when the `.itch.toml` action has `scope = "profile:me"`. When a valid
+   * key exists, the SDK posts it once per launch to `<apiEndpoint>/v0/link`,
+   * after consent. It never stores or logs the key and never puts it in an
+   * event. Set false to send none: linkItch() still works.
+   * Snippet: data-itch-link="false".
+   */
+  itchLink?: boolean;
+  /**
    * Scope identity cookies to the apex domain (`.example.com`) so subdomains
    * such as app.example.com and example.com share one anonymous ID. Default true,
    * like Formo. Set false for host-only cookies.
@@ -267,11 +279,12 @@ export interface LinkRequest {
 }
 
 /**
- * The result of link(). `linked` is true when Steam accepted the ticket.
- * `status` is the HTTP status (0 when nothing was sent or the network
- * failed). `code` is the error code of the API, such as
- * `STEAM_TICKET_INVALID` or `STEAM_NOT_CONNECTED`, or a code of the SDK:
- * `DISABLED`, `CONSENT_REQUIRED`, `EXCLUDED`, `NETWORK_ERROR`, or
+ * The result of link() and linkItch(). `linked` is true when the store
+ * accepted the ticket or the key. `status` is the HTTP status (0 when nothing
+ * was sent or the network failed). `code` is the error code of the API, such
+ * as `STEAM_TICKET_INVALID`, `STEAM_NOT_CONNECTED`, `ITCH_KEY_INVALID` or
+ * `ITCH_NOT_CONNECTED`, or a code of the SDK: `DISABLED`, `CONSENT_REQUIRED`,
+ * `EXCLUDED`, `NETWORK_ERROR`, `NO_KEY` (linkItch() found no valid key), or
  * `IDENTITY_CHANGED` (reset() or a consent change during a Retry-After wait).
  */
 export interface LinkResult {

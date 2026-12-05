@@ -243,6 +243,7 @@ analytics.track('signup_completed', { plan: 'starter' });
 | `publishableKey` | required | The project publishable key (`mana_pk_...`). Safe to ship in a page or a game build. Any other value, such as a secret key (`mana_sk_`) or an API key (`mana_api_`), throws an error. Sent in the `x-publishable-key` header. |
 | `endpoint` | `https://events.manalens.dev` | Collector base URL. Set it only for a reverse proxy (your own origin, or a path such as `/mana`) or a local collector. The SDK posts to `<endpoint>/v0/events`. Snippet: `data-endpoint` |
 | `apiEndpoint` | `endpoint` | Base URL of `link()`. `https://events.manalens.dev` takes `POST /v0/link` too, so a page needs one Manalens host in its CSP. With a reverse proxy, set it to `https://events.manalens.dev`: the link limit per IP address would count every player as your proxy. Snippet: `data-api-endpoint` |
+| `itchLink` | `true` | Link the itch.io account of the player once per launch when the itch.io app gives the game a key. See [itch.io](#itchio). `false` sends no automatic link. Snippet: `data-itch-link="false"` |
 | `crossSubdomainCookies` | `true` | Apex-domain identity cookies; `false` for host-only |
 | `serverCookie` | `false` | Your server sets `mn_anonymous_id`; the SDK only reads it. See [Server-set anonymous ID cookie](#server-set-anonymous-id-cookie). Snippet: `data-server-cookie="true"` |
 | `autoPageviews` | `true` | Initial pageview, SPA navigation (`history.pushState` / `replaceState`), back and forward (`popstate`) and `manalens:navigate`; see [Pageviews](#pageviews). Snippet: `data-auto-pageviews="false"` |
@@ -409,7 +410,7 @@ init({
 ### Methods
 
 `page(properties?)`, `track(event, properties?)`, `identify(userId, traits?)`,
-`traits(traits)`, `link({ provider: 'steam', ticket })`,
+`traits(traits)`, `link({ provider: 'steam', ticket })`, `linkItch(key?)`,
 `trackError(errorOrMessage, options?)`, `reset()`, `setConsent(granted)`,
 `optOut()`, `optIn()`, `isOptedOut()`, `getUserId()`, `getAnonymousId()`,
 `getSessionId()`, `getCrossDomainUrl(url)`, `flush(keepalive?)`, `shutdown(timeoutMs?)`, `destroy()`.
@@ -604,6 +605,49 @@ if (!result.linked) console.warn('Steam link failed', result.status, result.code
 
 See [Steam ownership](https://docs.manalens.dev/features/steam-ownership) and
 the [Link API](https://docs.manalens.dev/api/link).
+
+## itch.io
+
+The SDK can link the itch.io account of the player. It needs no code. The
+player must start the game from the itch.io app. Add these lines to the
+`.itch.toml` file of your game:
+
+```toml
+[[actions]]
+name = "play"
+path = "index.html"
+scope = "profile:me"
+```
+
+Manalens then marks itch.io buyers as owners with no server code.
+
+How it works:
+
+- The itch.io app gives the game an API key. An HTML5 game reads it from
+  `window.Itch.env.ITCHIO_API_KEY`. An Electron or NW.js game with Node access
+  reads it from `process.env.ITCHIO_API_KEY`. In a normal browser and on the
+  itch.io web page, there is no key and the SDK sends nothing.
+- The SDK posts the key once per launch to `<apiEndpoint>/v0/link` with the
+  anonymous ID. The rules of `link()` apply: no link before consent, after
+  `optOut()`, or on an excluded page. In consent mode, the link goes out
+  after `setConsent(true)`.
+- The SDK never stores or logs the key, and never puts it in an event or a
+  trait.
+- If your studio has no itch.io connection in Manalens, the API returns `409`
+  (`ITCH_NOT_CONNECTED`). The SDK stops and does not try again.
+- To turn the automatic link off, set `itchLink: false`.
+
+An Electron game with context isolation has no `process` in the page. Read
+the key in the main process or the preload script and pass it yourself:
+
+```ts
+const result = await analytics.linkItch(key);
+if (!result.linked) console.warn('itch.io link failed', result.status, result.code);
+```
+
+`linkItch()` with no key uses the key that the SDK finds. It returns
+`{ linked, status, code? }`. If it finds no valid key, `code` is `NO_KEY`. A
+key argument in the wrong format throws.
 
 ## Opt-out
 
@@ -976,6 +1020,7 @@ console logs. Add the `data-app-*` attributes for a browser game (see above).
 | `data-publishable-key` | `publishableKey` (required) |
 | `data-endpoint` | `endpoint` (default `https://events.manalens.dev`) |
 | `data-api-endpoint` | `apiEndpoint` |
+| `data-itch-link="false"` | `itchLink: false` |
 | `data-cross-subdomain="false"` | `crossSubdomainCookies: false` |
 | `data-server-cookie="true"` | `serverCookie: true` |
 | `data-require-consent="true"` | `requireConsent: true` |

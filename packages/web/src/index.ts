@@ -42,6 +42,25 @@ export const DEFAULT_ENDPOINT = 'https://events.manalens.dev';
 export const PROTECTED_TRAITS: readonly string[] = ['email', 'itch_user_id', 'stripe_customer_id', 'paddle_customer_id'];
 /** A Steam ticket for link(): hex, 32 to 4096 characters, an even number. */
 const STEAM_TICKET = /^(?:[0-9a-fA-F]{2}){16,2048}$/;
+/** An itch.io API key for linkItch(), as the Manalens API accepts it. */
+const ITCH_KEY = /^[A-Za-z0-9._~+/=-]{16,2048}$/;
+
+/**
+ * The itch.io API key of this launch, or undefined. The itch.io app sets
+ * `Itch.env.ITCHIO_API_KEY` for an HTML5 game, and the `ITCHIO_API_KEY`
+ * environment variable for a desktop build (Electron or NW.js with Node
+ * access). `globalThis.process` is read at run time, so a bundler neither
+ * replaces it at build time nor adds a `process` shim for it.
+ */
+function detectItchKey(): string | undefined {
+  const scope = globalThis as { Itch?: { env?: Record<string, unknown> }; process?: { env?: Record<string, unknown> } };
+  for (const read of [() => scope.Itch?.env?.ITCHIO_API_KEY, () => scope.process?.env?.ITCHIO_API_KEY]) {
+    let value: unknown;
+    try { value = read(); } catch { continue; }
+    if (typeof value === 'string' && ITCH_KEY.test(value)) return value;
+  }
+  return undefined;
+}
 
 /**
  * The base URL of link(): the apiEndpoint option, or the endpoint. The
@@ -152,6 +171,8 @@ export class Analytics {
   private timer?: ReturnType<typeof setInterval>;
   private previousPath?: string;
   private stopped = false;
+  /** The automatic itch.io link went out on this launch (itchLink option). */
+  private itchLinkStarted = false;
   /** Bumped whenever identity is cleared or rotated; stale in-flight batches lose their identity. */
   private identityGeneration = 0;
   /** Bumped by optOut(); batches in flight across an opt-out are never re-sent. */
@@ -355,6 +376,7 @@ export class Analytics {
     }
     // On an excluded host or path, no identity is written until an allowed page.
     if (this.identityAllowed() && !this.pageExcluded()) this.loadIdentity();
+    this.autoLinkItch();
     // Record the landing page's acquisition touch before any navigation
     // (not from an excluded page, whose campaign would carry to later events).
     // App events have no page and no campaign.
@@ -512,10 +534,46 @@ export class Analytics {
   async link(request: LinkRequest): Promise<LinkResult> {
     if (!request || request.provider !== 'steam') throw new Error("link: provider must be 'steam'");
     if (typeof request.ticket !== 'string' || !STEAM_TICKET.test(request.ticket)) throw new Error('link: ticket must be hex, 32 to 4096 characters, an even number');
+    return this.postLink('Steam', { provider: 'steam', ticket: request.ticket });
+  }
+
+  /**
+   * Link the itch.io account of this player with an itch.io API key
+   * (P-2856). Without an argument, it uses the key that the itch.io app gives
+   * the game (`window.Itch.env.ITCHIO_API_KEY`, or `process.env.ITCHIO_API_KEY`
+   * in Electron or NW.js). The itch.io app sets the key only when the
+   * `.itch.toml` action has `scope = "profile:me"`. With the itchLink option
+   * (default true), the SDK calls it once per launch by itself. The same rules
+   * as link() apply. It never stores or logs the key. Returns code `NO_KEY`
+   * when it finds no valid key. A bad key in the argument throws.
+   */
+  async linkItch(key?: string): Promise<LinkResult> {
+    if (key !== undefined && (typeof key !== 'string' || !ITCH_KEY.test(key))) throw new Error('linkItch: key must be 16 to 2048 characters of A-Z, a-z, 0-9 and . _ ~ + / = -');
+    const itchKey = key ?? detectItchKey();
+    if (!itchKey) return { linked: false, status: 0, code: 'NO_KEY' };
+    return this.postLink('itch.io', { provider: 'itch', key: itchKey });
+  }
+
+  /**
+   * The automatic itch.io link (itchLink option): once per launch, when a
+   * valid key exists, the SDK is active, consent is given and the page is not
+   * excluded. Before that, it waits for setConsent(true) or optIn().
+   */
+  private autoLinkItch(): void {
+    if (this.itchLinkStarted || this.options.itchLink === false) return;
+    if (!this.active() || !this.identityAllowed() || this.pageExcluded()) return;
+    const key = detectItchKey();
+    if (!key) return;
+    this.itchLinkStarted = true;
+    void this.postLink('itch.io', { provider: 'itch', key }).catch(() => undefined);
+  }
+
+  /** POST /v0/link with the anonymous ID. `payload` holds the provider and its ticket or key, which are never logged. */
+  private async postLink(label: string, payload: Record<string, string>): Promise<LinkResult> {
     if (!this.active()) return { linked: false, status: 0, code: 'DISABLED' };
     if (!this.identityAllowed()) return { linked: false, status: 0, code: 'CONSENT_REQUIRED' };
     if (this.pageExcluded()) return { linked: false, status: 0, code: 'EXCLUDED' };
-    const body = JSON.stringify({ provider: 'steam', ticket: request.ticket, anonymous_id: generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie) });
+    const body = JSON.stringify({ ...payload, anonymous_id: generateAnonymousId(this.keys.anonymousId, this.options.crossSubdomainCookies, this.serverCookie) });
     const url = `${resolveApiEndpoint(this.options)}/v0/link`;
     // Identity at the first send: a retry goes out only when nothing changed during the wait.
     const generation = this.identityGeneration;
@@ -528,7 +586,7 @@ export class Analytics {
         this.logger.log('warn', 'link: network error');
         return { linked: false, status: 0, code: 'NETWORK_ERROR' };
       }
-      if (response.ok) { this.logger.log('info', 'link: Steam account linked'); return { linked: true, status: response.status }; }
+      if (response.ok) { this.logger.log('info', `link: ${label} account linked`); return { linked: true, status: response.status }; }
       const retryAfter = Number(response.headers?.get?.('retry-after'));
       if (response.status === 429 && attempt === 0 && Number.isFinite(retryAfter) && retryAfter >= 0 && retryAfter <= MAX_RETRY_AFTER_MS / 1000) {
         await new Promise(resolve => setTimeout(resolve, retryAfter * 1000));
@@ -541,7 +599,8 @@ export class Analytics {
         continue;
       }
       const reason = await refusalReason(response);
-      this.logger.log('warn', `link: HTTP ${response.status}${reason.text ? ` ${reason.text}` : ''}`);
+      // A studio without an itch.io connection is a normal case, not a warning.
+      this.logger.log(reason.codes[0] === 'ITCH_NOT_CONNECTED' ? 'debug' : 'warn', `link: HTTP ${response.status}${reason.text ? ` ${reason.text}` : ''}`);
       return { linked: false, status: response.status, ...(reason.codes[0] ? { code: reason.codes[0] } : {}) };
     }
   }
@@ -569,6 +628,7 @@ export class Analytics {
       this.restorePersisted();
       this.startGame();
       this.sendAlias();
+      this.autoLinkItch();
       // On an excluded page, keep the identify and the traits until the visitor reaches an allowed page.
       if (this.pageExcluded()) return;
       const traits = this.deferredIdentify;
@@ -838,6 +898,8 @@ export class Analytics {
     }
     // Traits held the same way go out next.
     if (type !== 'identify' && type !== 'traits') this.sendHeldTraits();
+    // An itch.io link held back on an excluded page goes out on this allowed page.
+    this.autoLinkItch();
     const at = Date.parse(originalTimestamp);
     const identity = this.identityAllowed() ? this.identity(Number.isFinite(at) ? at : Date.now()) : undefined;
     const payload = this.build(type, event, typeof properties === 'function' ? properties() : properties, originalTimestamp, identity, context, traits);
