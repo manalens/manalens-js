@@ -110,7 +110,9 @@ export interface AnalyticsOptions {
    * (an Electron or NW.js game with Node access). The itch.io app sets the key
    * only when the `.itch.toml` action has `scope = "profile:me"`. When a valid
    * key exists, the SDK posts it once per launch to `<apiEndpoint>/v0/link`,
-   * after consent. It never stores or logs the key and never puts it in an
+   * after consent and after the collector accepts the first event batch with
+   * the anonymous ID. Manalens counts itch.io revenue only for an install that
+   * sent events before the link. It never stores or logs the key and never puts it in an
    * event. Set false to send none: linkItch() still works.
    * Snippet: data-itch-link="false".
    */

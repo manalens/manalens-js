@@ -2176,35 +2176,38 @@ test('link(): consent withdrawn, reset(), optOut() or an excluded page during th
 });
 
 // P-2856: the automatic itch.io link (itchLink option) and linkItch().
+// The automatic link waits for the first accepted event batch with the anonymous ID
+// (the server trusts an install for itch.io revenue only after its events: trustedInstall).
 const itchKey = 'itchKey0123456789abcdefABCDEF._~+/=-';
 const linkCalls = calls => calls.filter(call => String(call.url).endsWith('/v0/link'));
+const itchTick = () => new Promise(resolve => setImmediate(resolve));
+const sendEvent = async sdk => { sdk.track('level_start'); await sdk.flush(); await itchTick(); };
 const withItchKey = (value, run) => async t => {
   globalThis.Itch = { env: { ITCHIO_API_KEY: value } };
   try { await run(t); } finally { delete globalThis.Itch; }
 };
 
-test('itchLink: with Itch.env.ITCHIO_API_KEY, the SDK links once with provider itch; the key is in no event and no storage', withItchKey(itchKey, async t => {
+test('itchLink: with Itch.env.ITCHIO_API_KEY, the SDK links once with provider itch after the first accepted event batch; the key is in no event and no storage', withItchKey(itchKey, async t => {
   const { jar, local } = browser('https://example.com/');
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push({ url, init }); return { ...response(200), text: async () => '{"linked":true,"provider":"itch"}' }; });
-  const sdk = make({ publishableKey: 'mana_pk_itch', endpoint: 'https://events.manalens.dev', logger: { enabled: true } });
   const logs = [];
-  t.mock.method(console, 'log', (...args) => logs.push(args.join(' ')));
-  t.mock.method(console, 'info', (...args) => logs.push(args.join(' ')));
-  t.mock.method(console, 'warn', (...args) => logs.push(args.join(' ')));
-  t.mock.method(console, 'debug', (...args) => logs.push(args.join(' ')));
+  for (const level of ['log', 'info', 'warn', 'debug']) t.mock.method(console, level, (...args) => logs.push(args.join(' ')));
+  const sdk = make({ publishableKey: 'mana_pk_itch', endpoint: 'https://events.manalens.dev', logger: { enabled: true } });
   try {
-    await new Promise(resolve => setImmediate(resolve));
+    await itchTick();
+    assert.equal(linkCalls(calls).length, 0, 'no link at start: the install is not trusted yet');
+    await sendEvent(sdk);
     const links = linkCalls(calls);
-    assert.equal(links.length, 1);
+    assert.equal(links.length, 1, 'link after the first accepted batch');
+    assert.ok(calls.indexOf(links[0]) > 0, 'the event batch went first');
     assert.equal(links[0].url, 'https://events.manalens.dev/v0/link');
     assert.equal(links[0].init.headers['x-publishable-key'], 'mana_pk_itch');
     assert.equal(links[0].init.credentials, 'omit');
     assert.deepEqual(JSON.parse(links[0].init.body), { provider: 'itch', key: itchKey, anonymous_id: sdk.getAnonymousId() });
-    sdk.track('level_start', { level: 1 });
     sdk.traits({ level: 1 });
     sdk.setConsent(true);
-    await sdk.flush();
+    await sendEvent(sdk);
     assert.equal(linkCalls(calls).length, 1, 'once per launch');
     const eventBodies = calls.filter(call => !String(call.url).endsWith('/v0/link')).map(call => call.init.body);
     assert.ok(eventBodies.length > 0);
@@ -2215,14 +2218,16 @@ test('itchLink: with Itch.env.ITCHIO_API_KEY, the SDK links once with provider i
   } finally { sdk.destroy(); }
 }));
 
-test('itchLink: with ITCHIO_API_KEY in process.env (Electron, NW.js), the SDK links with provider itch', async t => {
+test('itchLink: with ITCHIO_API_KEY in process.env (Electron, NW.js), the SDK links with provider itch after the first accepted batch', async t => {
   browser('https://example.com/');
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push({ url, init }); return response(200); });
   process.env.ITCHIO_API_KEY = itchKey;
   const sdk = make({ publishableKey: 'mana_pk_itch' });
   try {
-    await new Promise(resolve => setImmediate(resolve));
+    await itchTick();
+    assert.equal(linkCalls(calls).length, 0);
+    await sendEvent(sdk);
     const links = linkCalls(calls);
     assert.equal(links.length, 1);
     assert.equal(JSON.parse(links[0].init.body).provider, 'itch');
@@ -2230,41 +2235,65 @@ test('itchLink: with ITCHIO_API_KEY in process.env (Electron, NW.js), the SDK li
   } finally { sdk.destroy(); delete process.env.ITCHIO_API_KEY; }
 });
 
-test('itchLink: nothing before consent; one link after setConsent(true); none after optOut()', withItchKey(itchKey, async t => {
+test('itchLink: a refused or failed batch, or a batch without an anonymous ID, does not start the link', withItchKey(itchKey, async t => {
+  browser('https://example.com/');
+  const calls = [];
+  let status = 400;
+  t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push({ url, init }); return { ...response(String(url).endsWith('/v0/link') ? 200 : status), text: async () => '{}' }; });
+  const refused = make({ publishableKey: 'mana_pk_itch', retryCount: 0 });
+  const consent = make({ publishableKey: 'mana_pk_itch2', requireConsent: true });
+  try {
+    await sendEvent(refused);
+    status = 500; await sendEvent(refused);
+    assert.equal(linkCalls(calls).length, 0, 'no link after a 400 or a 500');
+    status = 200;
+    await sendEvent(consent);
+    assert.ok(calls.some(call => String(call.url).endsWith('/v0/events') && !JSON.parse(call.init.body).events.some(event => event.anonymous_id)), 'an accepted batch without identity');
+    assert.equal(linkCalls(calls).length, 0, 'events without consent carry no anonymous ID: no link');
+  } finally { refused.destroy(); consent.destroy(); }
+}));
+
+test('itchLink: nothing before consent; one link after setConsent(true) and an accepted batch; none after optOut()', withItchKey(itchKey, async t => {
   browser('https://example.com/');
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push({ url, init }); return response(200); });
   const consent = make({ publishableKey: 'mana_pk_itch', requireConsent: true });
   const opted = make({ publishableKey: 'mana_pk_itch2', requireConsent: true });
   try {
-    await new Promise(resolve => setImmediate(resolve));
+    await itchTick();
     assert.equal(linkCalls(calls).length, 0, 'no consent, no link');
     consent.setConsent(true);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(linkCalls(calls).length, 1, 'sent after consent');
+    await itchTick();
+    assert.equal(linkCalls(calls).length, 0, 'consent alone is not enough: no event accepted yet');
+    await sendEvent(consent);
+    assert.equal(linkCalls(calls).length, 1, 'sent after consent and an accepted batch');
     assert.equal(JSON.parse(linkCalls(calls)[0].init.body).anonymous_id, consent.getAnonymousId());
     consent.setConsent(false); consent.setConsent(true);
-    await new Promise(resolve => setImmediate(resolve));
+    await sendEvent(consent);
     assert.equal(linkCalls(calls).length, 1, 'once per launch');
     opted.optOut();
     opted.setConsent(true);
-    await new Promise(resolve => setImmediate(resolve));
+    await sendEvent(opted);
     assert.equal(linkCalls(calls).length, 1, 'no link after optOut()');
   } finally { consent.destroy(); opted.destroy(); opted.optIn(); }
 }));
 
 test('itchLink: consent withdrawn during the Retry-After wait stops the second try', withItchKey(itchKey, async t => {
   browser('https://example.com/');
-  t.mock.timers.enable({ apis: ['setTimeout'] });
   let calls = 0;
-  t.mock.method(globalThis, 'fetch', async url => { if (String(url).endsWith('/v0/link')) calls++; return { ...response(429, { 'retry-after': '2' }), text: async () => '{"error":{"code":"RATE_LIMITED"}}' }; });
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (!String(url).endsWith('/v0/link')) return response(200);
+    calls++;
+    return { ...response(429, { 'retry-after': '2' }), text: async () => '{"error":{"code":"RATE_LIMITED"}}' };
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const sdk = make({ publishableKey: 'mana_pk_itch' });
   try {
-    await new Promise(resolve => setImmediate(resolve));
+    await sendEvent(sdk);
     assert.equal(calls, 1);
     sdk.setConsent(false);
     t.mock.timers.tick(2000);
-    await new Promise(resolve => setImmediate(resolve));
+    await itchTick();
     assert.equal(calls, 1, 'no second request');
   } finally { sdk.destroy(); }
 }));
@@ -2274,18 +2303,19 @@ test('itchLink: no link without a key, with an invalid key, or with itchLink: fa
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push({ url, init }); return response(200); });
   const none = make({ publishableKey: 'mana_pk_itch' });
-  await new Promise(resolve => setImmediate(resolve));
+  await sendEvent(none);
   none.destroy();
   for (const bad of ['short', `${itchKey} space`, 'a'.repeat(2049), 'key\nwith-newline-0123', 12345678901234567890]) {
     globalThis.Itch = { env: { ITCHIO_API_KEY: bad } };
     const sdk = make({ publishableKey: 'mana_pk_itch' });
-    await new Promise(resolve => setImmediate(resolve));
+    await sendEvent(sdk);
     sdk.destroy();
   }
   globalThis.Itch = { env: { ITCHIO_API_KEY: itchKey } };
   const off = make({ publishableKey: 'mana_pk_itch', itchLink: false });
   try {
-    await new Promise(resolve => setImmediate(resolve));
+    await sendEvent(off);
+    assert.ok(calls.length > 0, 'event batches went out');
     assert.equal(linkCalls(calls).length, 0);
     // linkItch() still works with itchLink: false.
     assert.deepEqual(await off.linkItch(), { linked: true, status: 200 });
@@ -2293,7 +2323,7 @@ test('itchLink: no link without a key, with an invalid key, or with itchLink: fa
   } finally { off.destroy(); delete globalThis.Itch; }
 });
 
-test('linkItch(): 400 and 409 are not sent again; no key returns NO_KEY; a bad key argument throws', async t => {
+test('linkItch(): sends at once, before any event; 400 and 409 are not sent again; no key returns NO_KEY; a bad key argument throws', async t => {
   browser('https://example.com/');
   const statuses = [];
   let calls = 0;
@@ -2304,6 +2334,9 @@ test('linkItch(): 400 and 409 are not sent again; no key returns NO_KEY; a bad k
   });
   const sdk = make({ publishableKey: 'mana_pk_itch' });
   try {
+    statuses.push([200]);
+    assert.deepEqual(await sdk.linkItch(itchKey), { linked: true, status: 200 });
+    assert.equal(calls, 1, 'an explicit call does not wait for events');
     for (const [status, code] of [[400, 'ITCH_KEY_INVALID'], [409, 'ITCH_NOT_CONNECTED'], [401, 'UNAUTHORIZED']]) {
       calls = 0; statuses.push([status, code]);
       assert.deepEqual(await sdk.linkItch(itchKey), { linked: false, status, code });

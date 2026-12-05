@@ -173,6 +173,13 @@ export class Analytics {
   private stopped = false;
   /** The automatic itch.io link went out on this launch (itchLink option). */
   private itchLinkStarted = false;
+  /**
+   * The identity generation of the first batch with an anonymous ID that the
+   * collector accepted; a new identity (reset(), consent) waits again. The
+   * server trusts an install for itch.io revenue only when it sent events
+   * before the link (`trustedInstall`), so the automatic itch.io link waits for it.
+   */
+  private eventsAcceptedGeneration = -1;
   /** Bumped whenever identity is cleared or rotated; stale in-flight batches lose their identity. */
   private identityGeneration = 0;
   /** Bumped by optOut(); batches in flight across an opt-out are never re-sent. */
@@ -376,7 +383,6 @@ export class Analytics {
     }
     // On an excluded host or path, no identity is written until an allowed page.
     if (this.identityAllowed() && !this.pageExcluded()) this.loadIdentity();
-    this.autoLinkItch();
     // Record the landing page's acquisition touch before any navigation
     // (not from an excluded page, whose campaign would carry to later events).
     // App events have no page and no campaign.
@@ -543,7 +549,8 @@ export class Analytics {
    * the game (`window.Itch.env.ITCHIO_API_KEY`, or `process.env.ITCHIO_API_KEY`
    * in Electron or NW.js). The itch.io app sets the key only when the
    * `.itch.toml` action has `scope = "profile:me"`. With the itchLink option
-   * (default true), the SDK calls it once per launch by itself. The same rules
+   * (default true), the SDK links once per launch by itself, after the first
+   * accepted event batch. A call to linkItch() sends at once. The same rules
    * as link() apply. It never stores or logs the key. Returns code `NO_KEY`
    * when it finds no valid key. A bad key in the argument throws.
    */
@@ -555,12 +562,14 @@ export class Analytics {
   }
 
   /**
-   * The automatic itch.io link (itchLink option): once per launch, when a
-   * valid key exists, the SDK is active, consent is given and the page is not
-   * excluded. Before that, it waits for setConsent(true) or optIn().
+   * The automatic itch.io link (itchLink option): once per launch, after the
+   * collector accepted the first batch with the anonymous ID, when a valid
+   * key exists, the SDK is active, consent is given and the page is not
+   * excluded. A link before any accepted event is not a trusted install on
+   * the server, and the itch.io revenue of the buyer is lost.
    */
   private autoLinkItch(): void {
-    if (this.itchLinkStarted || this.options.itchLink === false) return;
+    if (this.itchLinkStarted || this.eventsAcceptedGeneration !== this.identityGeneration || this.options.itchLink === false) return;
     if (!this.active() || !this.identityAllowed() || this.pageExcluded()) return;
     const key = detectItchKey();
     if (!key) return;
@@ -898,8 +907,6 @@ export class Analytics {
     }
     // Traits held the same way go out next.
     if (type !== 'identify' && type !== 'traits') this.sendHeldTraits();
-    // An itch.io link held back on an excluded page goes out on this allowed page.
-    this.autoLinkItch();
     const at = Date.parse(originalTimestamp);
     const identity = this.identityAllowed() ? this.identity(Number.isFinite(at) ? at : Date.now()) : undefined;
     const payload = this.build(type, event, typeof properties === 'function' ? properties() : properties, originalTimestamp, identity, context, traits);
@@ -1406,6 +1413,11 @@ export class Analytics {
         this.persist?.remove(batch.map(event => event.message_id));
         if (response.ok) {
           this.backoffStep = 0; this.retryAt = 0; this.batchLimit = Infinity;
+          // The first accepted batch with this identity's anonymous ID lets the automatic itch.io link go.
+          if (generation === this.identityGeneration && batch.some(event => event.anonymous_id)) {
+            this.eventsAcceptedGeneration = generation;
+            this.autoLinkItch();
+          }
           // An accepted batch can still list refused events: they are dropped, not sent again.
           const refused = await refusedInAccepted(response);
           const dropped = Math.min(batch.length, refused.rejected);

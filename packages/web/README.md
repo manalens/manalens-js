@@ -628,9 +628,12 @@ How it works:
   reads it from `process.env.ITCHIO_API_KEY`. In a normal browser and on the
   itch.io web page, there is no key and the SDK sends nothing.
 - The SDK posts the key once per launch to `<apiEndpoint>/v0/link` with the
-  anonymous ID. The rules of `link()` apply: no link before consent, after
-  `optOut()`, or on an excluded page. In consent mode, the link goes out
-  after `setConsent(true)`.
+  anonymous ID. It waits until the collector accepts the first event batch
+  with the anonymous ID. Manalens counts itch.io revenue only for an install
+  that sent events before the link.
+- The rules of `link()` apply: no link before consent, after `optOut()`, or
+  on an excluded page. In consent mode, the link goes out after
+  `setConsent(true)` and the next accepted event batch.
 - The SDK never stores or logs the key, and never puts it in an event or a
   trait.
 - If your studio has no itch.io connection in Manalens, the API returns `409`
@@ -645,6 +648,8 @@ const result = await analytics.linkItch(key);
 if (!result.linked) console.warn('itch.io link failed', result.status, result.code);
 ```
 
+A call to `linkItch()` sends at once and does not wait for events. Call it
+after the game sends its first events, so that Manalens counts the revenue.
 `linkItch()` with no key uses the key that the SDK finds. It returns
 `{ linked, status, code? }`. If it finds no valid key, `code` is `NO_KEY`. A
 key argument in the wrong format throws.
