@@ -25,7 +25,8 @@ export interface TrackingOptions {
    * removed from the page URL (the query and `key=value` pairs in the
    * fragment), and a campaign parameter named here is not read either, for
    * example `['ref', 'lobby']`. Tokens, passwords, emails, SteamIDs and other
-   * values that look secret are always removed. A referrer is an origin.
+   * values that look secret are always removed. A referrer is an origin and
+   * a path, with no query.
    * The project setting "Remove these query parameters" applies on the
    * server too.
    */

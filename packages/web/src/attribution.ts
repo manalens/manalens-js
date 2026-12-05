@@ -1,7 +1,19 @@
 // Adapted from getformo/sdk's EventFactory and traffic-source sanitizer.
 import type { AnalyticsEvent, ScreenInfo } from './types';
 import { attributionContext } from './attribution-contract';
-import { pageUrlParts } from './url-privacy';
+import { cleanSegments, pageUrlParts } from './url-privacy';
+
+/**
+ * The referrer to send: the origin and the path of the page that linked here,
+ * without the query and the fragment. Each identifier segment of the path
+ * becomes `:id` (url-privacy.ts) and a trailing slash is removed. The browser
+ * gives only the origin when the linking page sets a strict Referrer-Policy,
+ * and that is the default (strict-origin-when-cross-origin).
+ */
+export function referrerUrl(ref: URL): string {
+  const path = cleanSegments(ref.pathname).replace(/\/+$/, '');
+  return `${ref.origin}${path}`.slice(0, 1024);
+}
 
 export function pageContext(pageUrl = location.href, excludedParams: readonly string[] = []): AnalyticsEvent['context'] {
   const url = new URL(pageUrl);
@@ -18,7 +30,7 @@ export function pageContext(pageUrl = location.href, excludedParams: readonly st
       // Android Chrome reports an app's package when a link opens from an app,
       // e.g. android-app://com.google.android.youtube/. The collector classifies it.
       if (ref.protocol === 'android-app:') referrer = `android-app://${ref.host.toLowerCase()}`;
-      else if (ref.hostname !== url.hostname && /^https?:$/.test(ref.protocol)) referrer = ref.origin;
+      else if (ref.hostname !== url.hostname && /^https?:$/.test(ref.protocol)) referrer = referrerUrl(ref);
     } catch { /* Ignore malformed referrers. */ }
   }
   return {

@@ -393,7 +393,8 @@ init({
 - `excludeQueryParams`: query parameter names the SDK never sends,
   case-insensitive. Page URLs keep the query and the fragment (`#...`), without
   these names and without tokens, passwords, emails, SteamIDs and other values
-  that look secret; `page.hash` is the kept fragment. A referrer is an origin.
+  that look secret; `page.hash` is the kept fragment. A referrer is an origin
+  and a path, with no query or fragment.
   A campaign parameter named here (see [Ad and campaign attribution](#ad-and-campaign-attribution))
   is not read either, for example `['ref']` or `['gclid']`. The project setting
   "Remove these query parameters" applies on the server too.
@@ -1054,7 +1055,8 @@ localStorage identity, and cross-subdomain cookie checks. No Formono or cloud se
 
 Automatically captures the five standard UTM fields plus `utm_id`,
 `utm_source_platform`, `utm_creative_format`, `utm_marketing_tactic`; external
-referrer origins and Android app referrers (`android-app://com.google.android.youtube`); `ref` / `referral` / `referral_code`; Google `gclid`, `gbraid`,
+referrers (origin and path, without the query, the fragment, or identifier
+segments) and Android app referrers (`android-app://com.google.android.youtube`); `ref` / `referral` / `referral_code`; Google `gclid`, `gbraid`,
 `wbraid`, `gad_source`; Meta `fbclid`; Microsoft `msclkid`; TikTok `ttclid`;
 X `twclid`; LinkedIn `li_fat_id`; Reddit `rdt_cid`; Snapchat `ScCid`. All
 network IDs are preserved. `gad_source` marks the source but is not a click ID.

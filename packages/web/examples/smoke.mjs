@@ -92,7 +92,8 @@ test('ESM SDK sends page and custom events with first-party identity to a local 
     assert.equal(events[0].context.page.url, 'https://example.com/pricing#secret');
     assert.equal(events[0].context.page.hash, '#secret');
     assert.ok(!JSON.stringify(events).includes('private'));
-    assert.equal(events[0].context.referrer, 'https://google.com');
+    // The referrer keeps the origin and the path, without the query.
+    assert.equal(events[0].context.referrer, 'https://google.com/search');
     assert.equal(events[0].context.utm_source, 'Newsletter');
     assert.equal(events[0].context.library_name, 'Manalens Web SDK');
     // The clock's UTC offset in minutes, for install matching (P-2489).
@@ -151,6 +152,30 @@ test('an automated browser sends context.automation detected, and allowAutomatio
     assert.ok(eventsOf(allowedSent).length >= 1 && eventsOf(allowedSent).every(event => event.context.automation === 'allowed'), 'allowAutomation keeps the events of an end-to-end test');
   } finally { allowed.destroy(); }
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('a referrer keeps its path without the query, the fragment, a trailing slash or identifiers', async () => {
+  const { document } = browser('https://example.com/');
+  document.referrer = 'https://www.reddit.com/r/IndieDev/comments/1abc2def3gh4ij5kl/my_game/?share_id=xyz#top';
+  const sent = [];
+  globalThis.fetch = collector(sent);
+  const sdk = new Analytics({ publishableKey: 'mana_pk_example', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+  try {
+    await sdk.flush();
+    assert.equal(eventsOf(sent)[0].context.referrer, 'https://www.reddit.com/r/IndieDev/comments/:id/my_game');
+  } finally { sdk.destroy(); }
+});
+
+test('a root referrer is the origin', async () => {
+  const { document } = browser('https://example.com/');
+  document.referrer = 'https://news.ycombinator.com/';
+  const sent = [];
+  globalThis.fetch = collector(sent);
+  const sdk = new Analytics({ publishableKey: 'mana_pk_example', endpoint: 'https://collector.example', flushIntervalMs: 60000 });
+  try {
+    await sdk.flush();
+    assert.equal(eventsOf(sent)[0].context.referrer, 'https://news.ycombinator.com');
+  } finally { sdk.destroy(); }
 });
 
 test('an Android app referrer such as YouTube is kept as android-app://<package>', async () => {
