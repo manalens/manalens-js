@@ -1,5 +1,11 @@
 # @manalens/web
 
+## 0.23.0
+
+### Minor Changes
+
+- 77cdc17: `store_click` has a `widget_id` property when the clicked link is a Manalens store button widget (`data-manalens-widget`).
+
 ## 0.22.0
 
 ### Minor Changes
