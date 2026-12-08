@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
-import { Analytics, DEFAULT_ENDPOINT, errorFingerprint, init, outboundLink, storeLink } from '../dist/index.js';
+import { Analytics, DEFAULT_ENDPOINT, errorFingerprint, init, linkWidgetId, outboundLink, storeLink } from '../dist/index.js';
 
 /** Minimal document.cookie emulation: host-only and domain cookies, expiry, public-suffix rejection. */
 function cookieJar({ blocked = false, publicSuffixes = ['com', 'test', 'co.uk'] } = {}) {
@@ -3873,6 +3873,40 @@ test('device details, game mode: WebGL 1, a masked or missing renderer, no WebGL
       assert.deepEqual(eventsOf(sent)[0].context.system, expected, JSON.stringify([gl, nav]));
     } finally { sdk.destroy(); t.mock.restoreAll(); }
   }
+});
+
+// G-2556: a store button widget adds widget_id to store_click.
+
+test('linkWidgetId: only a 20-character a-z0-9 data-manalens-widget value; never throws', () => {
+  const link = value => ({ tagName: 'A', getAttribute: name => (name === 'data-manalens-widget' ? value : null) });
+  assert.equal(linkWidgetId(link('abcdefghij0123456789')), 'abcdefghij0123456789');
+  for (const value of [null, '', 'ABCDEFGHIJ0123456789', 'abcdefghij012345678', 'abcdefghij0123456789x', 'a@example.com', 42]) assert.equal(linkWidgetId(link(value)), '', String(value));
+  assert.equal(linkWidgetId({ tagName: 'A' }), '');
+  assert.equal(linkWidgetId({ getAttribute() { throw new Error('boom'); } }), '');
+});
+
+test('store_click: a click on a store button widget adds widget_id; a plain store link and an outbound link have none', async t => {
+  const { document } = browser('https://mygame.com/?utm_source=reddit');
+  const click = clickable(document);
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, status: 202 }; });
+  const sdk = new Analytics({ publishableKey: 'mana_pk_key', endpoint: 'https://collector.example', autoPageviews: false, flushIntervalMs: 60000 });
+  const widget = (href, value) => ({ tagName: 'A', href, getAttribute: name => (name === 'data-manalens-widget' ? value : null) });
+  try {
+    // The click lands on the <img> inside the widget link.
+    click('click', [{ tagName: 'IMG' }, widget('https://store.steampowered.com/app/1234560/?utm_source=homepage&utm_medium=widget&utm_content=abcdefghij0123456789', 'abcdefghij0123456789'), { tagName: 'BODY' }]);
+    click('click', [widget('https://studio.itch.io/my-game?utm_medium=widget', 'not-a-widget')]);
+    click('click', [anchor('https://store.steampowered.com/app/7/')]);
+    click('click', [widget('https://example.org/press', 'abcdefghij0123456789')]);
+    await sdk.flush();
+    const events = sent.flatMap(body => body.events);
+    assert.deepEqual(events.map(event => event.event), ['store_click', 'store_click', 'store_click', 'outbound_click']);
+    assert.deepEqual(events[0].properties, { store: 'steam', app_id: '1234560', url: 'https://store.steampowered.com/app/1234560/?utm_source=homepage&utm_medium=widget&utm_content=abcdefghij0123456789', widget_id: 'abcdefghij0123456789' });
+    assert.equal(events[0].context.utm_source, 'reddit', 'the campaign of the visit is unchanged');
+    assert.equal('widget_id' in events[1].properties, false, 'a value in another format is left out');
+    assert.equal('widget_id' in events[2].properties, false);
+    assert.equal('widget_id' in events[3].properties, false, 'only store clicks carry a widget');
+  } finally { sdk.destroy(); }
 });
 
 // P-2978: store_click for itch.io, Epic and GOG; outbound_click.
