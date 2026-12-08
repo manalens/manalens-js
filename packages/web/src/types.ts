@@ -170,7 +170,8 @@ export interface AnalyticsOptions {
    * `s.team/a/<id>`, `steam://store/<id>`), itch.io (`<user>.itch.io/<game>`),
    * Epic (`store.epicgames.com/p/<slug>`) and GOG (`www.gog.com/game/<slug>`).
    * Properties `store` (`steam`, `itch`, `epic` or `gog`), `app_id`, and
-   * `url` (the link with only its UTM parameters). A left click, a middle
+   * `url` (the link with only its UTM parameters), and `widget_id` when the
+   * link is a Manalens store button widget (`data-manalens-widget`). A left click, a middle
    * click, Enter on a focused link, and a click with a modifier key count.
    * When the click leaves the page, the keepalive send on `pagehide`
    * delivers it. Set false to send none.

@@ -487,6 +487,7 @@ these stores (search, browse) do not count.
 | `store` | `steam`, `itch`, `epic` or `gog` (the values of `app.storefront`) |
 | `app_id` | The store's ID of the game, as a string (see above) |
 | `url` | The link without its fragment and without query parameters other than `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, and `utm_content`. The path stops at the game (no locale, no later segments). A UTM value over 100 characters, or one that looks like an email, a SteamID, or a token, is left out. At most 512 characters. |
+| `widget_id` | Only for a [Manalens store button widget](https://docs.manalens.dev/features/widgets#store-buttons): the 20-character widget ID from the link's `data-manalens-widget` attribute. A value in another format is left out. |
 
 The event has the normal context: the page, the referrer, and the campaign of
 the visit (UTM parameters and click IDs). A left click, a click with a

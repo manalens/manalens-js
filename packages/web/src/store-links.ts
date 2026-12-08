@@ -162,6 +162,23 @@ export function clickedHref(event: Event): string | undefined {
   return clickedLink(event)?.href;
 }
 
+/** The attribute that marks a Manalens store button widget (G-2556). */
+export const WIDGET_ATTRIBUTE = 'data-manalens-widget';
+/** A widget ID: 20 characters from a-z and 0-9, the format of the Manalens widgets API. */
+const WIDGET_ID = /^[a-z0-9]{20}$/;
+
+/**
+ * The widget ID of a clicked link (G-2556): the `data-manalens-widget`
+ * attribute of a store button widget, or an empty string when the link has
+ * none or the value is not a widget ID. Never throws.
+ */
+export function linkWidgetId(element: LinkElement): string {
+  try {
+    const value = element.getAttribute?.(WIDGET_ATTRIBUTE);
+    return typeof value === 'string' && WIDGET_ID.test(value) ? value : '';
+  } catch { return ''; }
+}
+
 /** The reserved event name of a click on a link to another site (P-2978). */
 export const OUTBOUND_CLICK_EVENT = 'outbound_click';
 /** The link text is at most this long. */

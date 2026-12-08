@@ -12,7 +12,7 @@ import { hostExcluded, pathExcluded, timezoneExcluded, type TrackingOptions } fr
 import { Logger } from './logger';
 import type { AnalyticsEvent, AnalyticsOptions, LinkRequest, LinkResult, Traits } from './types';
 import { resolveAppInfo, type AppInfo } from './app';
-import { clickedLink, linkText, OUTBOUND_CLICK_EVENT, outboundLink, STORE_CLICK_EVENT, storeLink } from './store-links';
+import { clickedLink, linkText, linkWidgetId, OUTBOUND_CLICK_EVENT, outboundLink, STORE_CLICK_EVENT, storeLink } from './store-links';
 
 /** Sent as context.library_name / library_version, like Formo's Web SDK. Keep in sync with package.json. */
 export const LIBRARY_NAME = 'Manalens Web SDK';
@@ -27,7 +27,7 @@ export { appPlatforms, appStorefronts, appEngines } from './app';
 export type { TrackErrorOptions, ErrorSeverity } from './errors';
 export { errorSeverities, errorFingerprint } from './errors';
 export type { OutboundLink, Store, StoreLink } from './store-links';
-export { OUTBOUND_CLICK_EVENT, outboundLink, STORE_CLICK_EVENT, storeLink } from './store-links';
+export { linkWidgetId, OUTBOUND_CLICK_EVENT, outboundLink, STORE_CLICK_EVENT, storeLink, WIDGET_ATTRIBUTE } from './store-links';
 
 /** The publishable key prefix; secret keys (`mana_sk_`) and API keys (`mana_api_`) never go in browser code. */
 const PUBLISHABLE_KEY_PREFIX = 'mana_pk_';
@@ -793,7 +793,9 @@ export class Analytics {
       const store = this.options.storeClicks ? storeLink(link.href, base) : null;
       if (store) {
         name = STORE_CLICK_EVENT;
-        properties = { store: store.store, app_id: store.app_id, url: store.url };
+        // A Manalens store button widget (G-2556) names itself with data-manalens-widget.
+        const widget = linkWidgetId(link.element);
+        properties = { store: store.store, app_id: store.app_id, url: store.url, ...(widget ? { widget_id: widget } : {}) };
       } else {
         const outbound = this.options.outboundClicks ? outboundLink(link.href, base, typeof location === 'undefined' ? '' : location.hostname) : null;
         if (!outbound) return;
