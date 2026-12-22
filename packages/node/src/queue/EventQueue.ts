@@ -38,6 +38,9 @@ const DEFAULT_TIMEOUT = 10_000;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Math.floor(value)));
 
+/** The option when it is a finite number, else the default: `NaN` in a limit turns the limit off (`attempt >= NaN` is never true). */
+const finite = (value: number | undefined, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
 /**
  * Network errors, 5xx, 408 and 429 are retried. A 413 is not retried as it is:
  * the queue halves the batch (see EventQueue). Other statuses are not retried.
@@ -112,13 +115,13 @@ export class EventQueue {
     this.url = options.url;
     this.headers = { 'content-type': 'application/json', ...options.headers };
     this.maxBatch = options.maxBatch;
-    this.flushAt = clamp(options.flushAt ?? DEFAULT_FLUSH_AT, 1, this.maxBatch);
-    this.flushInterval = clamp(options.flushInterval ?? DEFAULT_FLUSH_INTERVAL, MIN_FLUSH_INTERVAL, MAX_FLUSH_INTERVAL);
-    this.maxQueueSize = options.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE;
-    this.maxQueueLength = options.maxQueueLength ?? DEFAULT_MAX_QUEUE_LENGTH;
-    this.retryCount = Math.max(0, Math.floor(options.retryCount ?? DEFAULT_RETRY_COUNT));
-    this.retryBase = Math.max(0, options.retryDelay ?? DEFAULT_RETRY_DELAY);
-    this.timeout = options.timeout ?? DEFAULT_TIMEOUT;
+    this.flushAt = clamp(finite(options.flushAt, DEFAULT_FLUSH_AT), 1, this.maxBatch);
+    this.flushInterval = clamp(finite(options.flushInterval, DEFAULT_FLUSH_INTERVAL), MIN_FLUSH_INTERVAL, MAX_FLUSH_INTERVAL);
+    this.maxQueueSize = finite(options.maxQueueSize, DEFAULT_MAX_QUEUE_SIZE);
+    this.maxQueueLength = finite(options.maxQueueLength, DEFAULT_MAX_QUEUE_LENGTH);
+    this.retryCount = Math.max(0, Math.floor(finite(options.retryCount, DEFAULT_RETRY_COUNT)));
+    this.retryBase = Math.max(0, finite(options.retryDelay, DEFAULT_RETRY_DELAY));
+    this.timeout = finite(options.timeout, DEFAULT_TIMEOUT);
     const fetcher = options.fetch ?? globalThis.fetch;
     if (typeof fetcher !== 'function') throw new Error('fetch is not available: use Node.js 20 or newer, or pass the fetch option');
     this.fetcher = fetcher;
@@ -132,8 +135,10 @@ export class EventQueue {
       this.log(`queue is full (${this.maxQueueLength} events): dropped ${event.type} ${event.message_id}`);
       return;
     }
-    const bytes = JSON.stringify(event).length;
-    this.queue.push({ event, bytes });
+    // A copy as the event is now: a later change of the caller's object does not change it.
+    const json = JSON.stringify(event);
+    const bytes = json.length;
+    this.queue.push({ event: JSON.parse(json) as WireEvent, bytes });
     this.bytes += bytes;
     if (this.queue.length >= this.flushAt || this.bytes >= this.maxQueueSize) {
       void this.flush();

@@ -174,30 +174,39 @@ export function writeOptOut(key: string, optedOut: boolean, crossSubdomain: bool
 }
 
 /**
- * Saved consent (P-2980): `mn_<hash>_consent=1`, per project (the key has the
- * hash of the publishable key), so the consent of another project is never
- * read. Written by setConsent(true) in consent mode, removed by
- * setConsent(false) and optOut().
+ * Saved consent (P-2980): `mn_<hash>_consent`, per project (the key has the hash of
+ * the publishable key), so the consent of another project is never read. `1`
+ * is written by setConsent(true) in consent mode. `0` is written when a
+ * consent is withdrawn (setConsent(false), optOut()), so that the other open
+ * tabs and the other subdomains, which have their own localStorage, stop too.
  *
  * Where it is kept follows the visitor ID cookie rule:
  * - localStorage always. It belongs to this origin only, so another host
  *   cannot write it.
  * - A one-year cookie only with crossSubdomainCookies, on the apex domain
  *   when the browser accepts one (subdomains of the site then share the
- *   consent, as they share the visitor ID). Without the option the cookie is
- *   never written or read: a page cannot tell a cookie of its own host from a
- *   cookie that another subdomain set on the parent domain.
+ *   consent, as they share the visitor ID). It wins over localStorage. Without
+ *   the option the cookie is never written or read: a page cannot tell a cookie
+ *   of its own host from a cookie that another subdomain set on the parent
+ *   domain.
  */
-export function readConsent(key: string, crossSubdomain: boolean): boolean {
-  return readLocal(key) === '1' || (crossSubdomain && getCookie(key) === '1');
+export function readConsent(key: string, crossSubdomain: boolean): 'granted' | 'withdrawn' | undefined {
+  const cookie = crossSubdomain ? getCookie(key) : undefined;
+  const value = cookie === '1' || cookie === '0' ? cookie : readLocal(key);
+  return value === '1' ? 'granted' : value === '0' ? 'withdrawn' : undefined;
 }
 
 export function writeConsent(key: string, granted: boolean, crossSubdomain: boolean): void {
-  if (!granted) { removeCookie(key); removeLocal(key); return; }
-  writeLocal(key, '1');
-  if (!crossSubdomain) return;
+  const value = granted ? '1' : '0';
+  writeLocal(key, value);
+  if (!crossSubdomain) { if (!granted) removeCookie(key); return; }
   const domain = identityCookieDomain(true);
-  setCookie(key, '1', { maxAge: ONE_YEAR_SECONDS, ...(domain ? { domain } : {}) });
+  setCookie(key, value, { maxAge: ONE_YEAR_SECONDS, ...(domain ? { domain } : {}) });
+}
+
+/** Keep a withdrawal that came from the shared cookie on this origin too: the cookie can expire before localStorage. */
+export function keepWithdrawal(key: string): void {
+  if (readLocal(key) !== '0') writeLocal(key, '0');
 }
 
 /** Test hook: forget page-lifetime memory, as a new page load would. */

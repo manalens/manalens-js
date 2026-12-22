@@ -124,7 +124,7 @@ queue, the first open, the game session state) has a key with
 | `mn_session_id` | cookie, else localStorage, else memory | 30 minutes of inactivity, and at most 24 hours from the start of the session | `session_id` on each event |
 | `mn_user_id` | cookie (browser session); sessionStorage on an installed-app page | Until the browser or app closes, or `reset()` | `user_id` set by `identify()` |
 | `mn_opt_out` | cookie and localStorage | 1 year | Set by `optOut()`, removed by `optIn()` |
-| `mn_<hash>_consent` | localStorage, and a cookie only with `crossSubdomainCookies` | 1 year | Consent mode only, per project: set by `setConsent(true)` (and `optIn()`), removed by `setConsent(false)` and `optOut()`. See [Optional consent mode](#optional-consent-mode) |
+| `mn_<hash>_consent` | localStorage, and a cookie only with `crossSubdomainCookies` | 1 year | Consent mode only, per project: `1` after `setConsent(true)` (and `optIn()`), `0` after `setConsent(false)` or `optOut()` withdraws a consent. See [Optional consent mode](#optional-consent-mode) |
 | `mn_<hash>_first_open` | localStorage, else memory | Until `optOut()` or `setConsent(false)` | Game mode only: the time of the first `game_open` |
 | `mn_<hash>_version` | localStorage | Until `optOut()` or `setConsent(false)` | Game mode only: the `app_version` and `build` of the last start, for `game_updated` |
 | `mn_<hash>_game_state` | localStorage | While a game session is open; removed on `pagehide`, `shutdown()`, `destroy()`, `reset()`, `optOut()` and `setConsent(false)` | Game mode only: one entry per open tab (session ID, last write time, focus, build, version), for `game_crash` |
@@ -658,7 +658,7 @@ key argument in the wrong format throws.
 ## Opt-out
 
 `optOut()` does what `setConsent(false)` does (it clears all identity and
-deletes a saved consent), and more: it drops queued events, sends no events at
+withdraws a saved consent), and more: it drops queued events, sends no events at
 all (also none without an ID), and stores an opt-out flag (`mn_opt_out`) for
 one year, so later page loads send nothing. `optIn()` removes the flag, then
 does what `setConsent(true)` does: it creates a new anonymous ID, and in
@@ -724,9 +724,13 @@ that shows a consent banner before analytics storage, should set
   loads start with consent, without a call. Your page can still call
   `setConsent()` on each load to override it, for example from your consent
   manager.
-- `setConsent(false)` deletes the saved consent, clears all identity storage,
-  drops the user ID, removes identity fields from queued events and discards
-  queued identify and traits events.
+- `setConsent(false)` clears all identity storage, drops the user ID, removes
+  identity fields from queued events, and discards queued identify and traits
+  events. If there was a consent, it saves the withdrawal
+  (`mn_<hash>_consent=0`). Other open tabs stop the use of identity before
+  their next event. With `crossSubdomainCookies`, the open tabs and the next
+  loads on your other subdomains do the same. If there was no consent, it
+  saves nothing.
 - Global Privacy Control: when the browser sends it
   (`navigator.globalPrivacyControl === true`), a saved consent is not used,
   and the page starts without consent. A call to `setConsent(true)` on the
@@ -1102,6 +1106,10 @@ In `packages/web`, `pnpm example` builds the browser bundle and serves a self-co
 snippet against a local collector, including URL sanitization, cookie and
 localStorage identity, and cross-subdomain cookie checks. No Formono or cloud services are needed.
 
+In the page path, a token after a word such as `reset`, `verify`, or `invite`
+becomes `:id` (`/reset-password/:id`). If other paths of your site hold a
+secret, add them to `tracking.excludePaths`.
+
 ## Ad and campaign attribution
 
 Automatically captures the five standard UTM fields plus `utm_id`,
@@ -1110,7 +1118,8 @@ referrers (the full URL, with secrets, campaign parameters, and identifier
 segments removed) and Android app referrers (`android-app://com.google.android.youtube`); `ref` / `referral` / `referral_code`; Google `gclid`, `gbraid`,
 `wbraid`, `gad_source`; Meta `fbclid`; Microsoft `msclkid`; TikTok `ttclid`;
 X `twclid`; LinkedIn `li_fat_id`; Reddit `rdt_cid`; Snapchat `ScCid`. All
-network IDs are preserved. `gad_source` marks the source but is not a click ID.
+network IDs are preserved. A UTM or `ref` value that holds an email address, a
+SteamID, or a secret key is not sent. `gad_source` marks the source but is not a click ID.
 Derived `paid_source` and a deterministic `click_id` remain compatible with
 Formo-style event context. Paid UTMs classify as `paid_utm` without a network ID.
 The collector classifies each event into an acquisition `channel_type` (for example

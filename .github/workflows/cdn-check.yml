@@ -3,7 +3,7 @@ name: CDN hash check
 # Tamper alarm (P-2538): every published version on cdn.manalens.dev must serve the
 # exact dist/snippet.global.js of its @manalens/web npm tarball. The hash comes from the tarball,
 # whose sha512 must equal the registry's dist.integrity. A failed run emails the
-# repo admins. Before the first npm publish there is nothing to check.
+# repo admins.
 on:
   schedule:
     - cron: '17 */6 * * *'
@@ -27,9 +27,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! VERSIONS=$(npm view @manalens/web versions --json 2>/dev/null); then
-            echo "@manalens/web is not on npm yet. Nothing to check."
-            exit 0
+          # A failed lookup is a failed check: without the list, no version is compared.
+          if ! VERSIONS=$(npm view @manalens/web versions --json); then
+            echo "::error::npm did not return the versions of @manalens/web. No version was compared with the CDN."
+            exit 1
           fi
           # 0.0.0-* versions (0.0.0-bootstrap.0, the trusted publishing placeholder in RELEASING.md,
           # and 0.0.0-stage) are placeholders with no snippet.

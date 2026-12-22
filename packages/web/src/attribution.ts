@@ -1,7 +1,7 @@
 // Adapted from getformo/sdk's EventFactory and traffic-source sanitizer.
 import type { AnalyticsEvent, ScreenInfo } from './types';
 import { attributionContext } from './attribution-contract';
-import { cleanSegments, pageUrlParts } from './url-privacy';
+import { cleanPagePath, cleanSegments, pageUrlParts, trimEndSlashes } from './url-privacy';
 
 /**
  * The referrer to send: the full URL of the page that linked here. Each
@@ -14,13 +14,13 @@ import { cleanSegments, pageUrlParts } from './url-privacy';
  * (strict-origin-when-cross-origin).
  */
 export function referrerUrl(ref: URL, excludedParams: readonly string[] = []): string {
-  const path = cleanSegments(ref.pathname).replace(/\/+$/, '');
+  const path = trimEndSlashes(cleanSegments(ref.pathname));
   return pageUrlParts(ref, path, excludedParams).url;
 }
 
 export function pageContext(pageUrl = location.href, excludedParams: readonly string[] = []): AnalyticsEvent['context'] {
   const url = new URL(pageUrl);
-  const path = url.pathname !== '/' ? url.pathname.replace(/\/+$/, '') : '/';
+  const path = url.pathname !== '/' ? cleanPagePath(trimEndSlashes(url.pathname)) : '/';
   // Campaign parameters are campaign fields. The page URL keeps the other
   // query parameters and the fragment, without the names and values that can
   // hold a secret (url-privacy.ts) and without tracking.excludeQueryParams.

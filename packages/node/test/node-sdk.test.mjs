@@ -271,6 +271,22 @@ test('retries 5xx, 408, 429 and network errors with the same message_id', async 
   assert.ok(logs.some(m => /dropped 2 events after 4 attempts/.test(m)));
 });
 
+test('a NaN retryCount or maxQueueLength uses the default', async () => {
+  const { analytics, calls } = client(SECRET, { retryCount: NaN, maxQueueLength: NaN, flushAt: NaN }, [500, 500, 500, 500, 200]);
+  analytics.track({ event: 'a', userId: 'u' });
+  await analytics.flush();
+  assert.equal(calls.length, 4);
+});
+
+test('a queued event is a copy: a later change of the properties does not change it', async () => {
+  const { analytics, calls } = client(SECRET, {});
+  const properties = { level: 1 };
+  analytics.track({ event: 'a', userId: 'u', properties });
+  properties.level = 2;
+  await analytics.flush();
+  assert.equal(calls[0].body.events[0].properties.level, 1);
+});
+
 test('a retry that succeeds sends once more and stops', async () => {
   const { analytics, calls, logs } = client(SECRET, {}, [503, 200]);
   analytics.track({ event: 'a', userId: 'u' });

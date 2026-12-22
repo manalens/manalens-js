@@ -221,7 +221,7 @@ test('init() returns the same instance until it is destroyed', async () => {
 
 test('browser snippet works without data-endpoint', async () => {
   const { window, document } = browser('https://example.com/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_example' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_example' } };
   const urls = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async (url) => { urls.push(url); return { ok: true }; } });
@@ -233,7 +233,7 @@ test('browser snippet works without data-endpoint', async () => {
 
 test('browser snippet initializes and sends a pageview', async () => {
   const { window, document } = browser('https://example.com/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_example', endpoint: 'https://collector.example' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_example', endpoint: 'https://collector.example' } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
@@ -246,7 +246,7 @@ test('browser snippet initializes and sends a pageview', async () => {
 
 test('snippet works on an http:// page, where crypto.randomUUID is missing (not a secure context)', async () => {
   const { window, document } = browser('http://example.com/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_example', endpoint: 'https://collector.example' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_example', endpoint: 'https://collector.example' } };
   const sent = [];
   const insecureCrypto = { getRandomValues: array => webcrypto.getRandomValues(array) };
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
@@ -263,7 +263,7 @@ test('snippet works on an http:// page, where crypto.randomUUID is missing (not 
 
 for (const [attr, apex] of [[undefined, true], ['true', true], ['false', false]]) test(`snippet data-cross-subdomain=${attr} ${apex ? 'scopes the cookie to the apex domain' : 'keeps the cookie host-only'}`, async () => {
   const { window, document, jar } = browser('https://play.snippet.com/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', ...(attr ? { crossSubdomain: attr } : {}) } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', ...(attr ? { crossSubdomain: attr } : {}) } };
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async () => ({ ok: true }) });
   const [cookie] = jar.find('mn_').filter(c => c.name.endsWith('_anonymous_id'));
@@ -414,7 +414,7 @@ test('snippet data-server-cookie="true" turns on serverCookie', async () => {
   const serverId = '0f8fad5b-d9cb-469f-a165-70867728950e';
   jar.set(`mn_anonymous_id=${serverId}; path=/; max-age=31536000`);
   jar.writes.length = 0;
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', serverCookie: 'true' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', serverCookie: 'true' } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
@@ -781,7 +781,9 @@ test('setConsent(false) clears identity storage and strips identity from queued 
     await sdk.identify('user_w', { plan: 'pro' });
     sdk.track('queued');
     sdk.setConsent(false);
-    assert.deepEqual(jar.find('mn_'), []); assert.equal(local.stored.size, 0); assert.equal(sdk.getUserId(), undefined);
+    // Only the withdrawal is left, for the other tabs and subdomains.
+    const key = consentKey('mana_pk_withdraw');
+    assert.deepEqual(jar.find('mn_').map(cookie => [cookie.name, cookie.value]), [[key, '0']]); assert.deepEqual([...local.stored], [[key, '0']]); assert.equal(sdk.getUserId(), undefined);
     const writes = jar.writes.length;
     sdk.track('later'); await sdk.flush();
     const [queued, later] = eventsOf(sent).slice(-2);
@@ -793,7 +795,7 @@ test('setConsent(false) clears identity storage and strips identity from queued 
 
 test('snippet data-require-consent="true" starts without browser storage', async () => {
   const { window, document, jar } = browser('https://snippet-consent.com/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet_consent', endpoint: 'https://collector.example', requireConsent: 'true' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet_consent', endpoint: 'https://collector.example', requireConsent: 'true' } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
@@ -1725,7 +1727,7 @@ test('delivery defaults are the web column of the SDK spec: 30 per batch, 15 s, 
 
 test('snippet data-app-* attributes set the app context', async () => {
   const { window, document } = browser('https://game.example/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', appStorefront: 'itch', appVersion: '1.4.0', appBuild: '571', appEngine: 'other' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', appStorefront: 'itch', appVersion: '1.4.0', appBuild: '571', appEngine: 'other' } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, console, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
@@ -1758,7 +1760,7 @@ test('the publishable key is sent in x-publishable-key only, and the writeKey op
 test('snippet: data-publishable-key works; data-write-key is not read', async () => {
   for (const dataset of [{ publishableKey: 'mana_pk_snippet_new' }, { writeKey: 'mana_pk_snippet_old' }]) {
     const { window, document } = browser('https://example.com/');
-    document.currentScript = { dataset: { ...dataset, endpoint: 'https://collector.example' } };
+    document.currentScript = { tagName: 'SCRIPT', dataset: { ...dataset, endpoint: 'https://collector.example' } };
     const sent = [];
     const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
     vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(init.headers); return { ok: true }; } });
@@ -1852,7 +1854,7 @@ test('first load: the page view is queued at once with the current title (no wai
 
 const runSnippet = async (dataset, extra = {}) => {
   const { window, document } = browser('https://example.com/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', ...dataset } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', ...dataset } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, CustomEvent, console, setInterval: () => 1, clearInterval: () => {}, setTimeout, clearTimeout, history: globalThis.history, fetch: async (_url, init) => { sent.push({ body: JSON.parse(init.body) }); return { ok: true }; }, ...extra });
@@ -1883,7 +1885,7 @@ test('snippet: manalens:ready fires on window with the instance; data-debug="tru
   let detail;
   const { window, document } = browser('https://example.com/');
   window.addEventListener('manalens:ready', event => { detail = event.detail; });
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', debug: 'true' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', debug: 'true' } };
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, CustomEvent, console: fakeConsole, setInterval: () => 1, clearInterval: () => {}, fetch: async () => ({ ok: true }) });
   assert.equal(detail, window.manalens);
@@ -3049,7 +3051,7 @@ test('hang detection: with long-animation-frame entries, the script that ran lon
 
 test('snippet: data-hang-threshold-ms sets the limit', async t => {
   const { window, document, block, run } = hangPage(t);
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', game: 'true', persistQueue: 'false', autoPageviews: 'false', hangThresholdMs: '0' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', game: 'true', persistQueue: 'false', autoPageviews: 'false', hangThresholdMs: '0' } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, TextEncoder, performance, Date, setInterval, clearInterval, setTimeout, clearTimeout, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
@@ -3063,7 +3065,7 @@ test('snippet: data-hang-threshold-ms sets the limit', async t => {
 
 test('snippet: data-game and data-app-platform turn on game mode', async () => {
   const { window, document } = browser('https://game.example/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', game: 'true', persistQueue: 'false', autoPageviews: 'false' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', game: 'true', persistQueue: 'false', autoPageviews: 'false' } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, TextEncoder, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
@@ -3075,7 +3077,7 @@ test('snippet: data-game and data-app-platform turn on game mode', async () => {
 
 test('snippet: data-app-store-app-id sets context.app.store_app_id (P-2905)', async () => {
   const { window, document } = browser('https://game.example/');
-  document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', appStoreAppId: '4001', game: 'true', persistQueue: 'false', autoPageviews: 'false' } };
+  document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', appPlatform: 'web', appStoreAppId: '4001', game: 'true', persistQueue: 'false', autoPageviews: 'false' } };
   const sent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window, document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, TextEncoder, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; } });
@@ -4022,7 +4024,7 @@ test('outbound_click: outboundClicks: false, data-outbound-clicks="false", optOu
 
   const snippet = browser('https://www.game.com/');
   const snippetClick = clickable(snippet.document);
-  snippet.document.currentScript = { dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', autoPageviews: 'false', outboundClicks: 'false' } };
+  snippet.document.currentScript = { tagName: 'SCRIPT', dataset: { publishableKey: 'mana_pk_snippet', endpoint: 'https://collector.example', autoPageviews: 'false', outboundClicks: 'false' } };
   const snippetSent = [];
   const code = await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8');
   vm.runInNewContext(code, { window: snippet.window, document: snippet.document, location: globalThis.location, navigator: globalThis.navigator, crypto: webcrypto, URL, URLSearchParams, setInterval: () => 1, clearInterval: () => {}, fetch: async (_url, init) => { snippetSent.push(JSON.parse(init.body)); return { ok: true }; } });
@@ -4041,7 +4043,7 @@ function consentKey(publishableKey) {
   return `mn_${(hash >>> 0).toString(16).padStart(8, '0')}_consent`;
 }
 
-test('saved consent: setConsent(true) in consent mode saves mn_<hash>_consent, so the next load starts with consent; setConsent(false) deletes it', async t => {
+test('saved consent: setConsent(true) in consent mode saves mn_<hash>_consent, so the next load starts with consent; setConsent(false) replaces it with a withdrawal', async t => {
   const jar = cookieJar(); const local = memoryStorage();
   browser('https://consent-saved.com/', { jar, local });
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
@@ -4056,7 +4058,7 @@ test('saved consent: setConsent(true) in consent mode saves mn_<hash>_consent, s
     assert.equal(next.anonymous_id, first.anonymous_id, 'the next load starts with consent, without setConsent()');
     // A page can still override it.
     sdk.setConsent(false);
-    assert.equal(jar.read(consentKey('mana_pk_saved')), undefined); assert.equal(local.stored.has(consentKey('mana_pk_saved')), false);
+    assert.equal(jar.read(consentKey('mana_pk_saved')), '0'); assert.equal(local.stored.get(consentKey('mana_pk_saved')), '0');
     const withdrawn = await firstEvent(sdk, sent);
     assert.equal(withdrawn.anonymous_id, undefined);
     sdk.destroy();
@@ -4109,7 +4111,7 @@ test('optOut() is setConsent(false) and stops all sending; optIn() is setConsent
   try {
     sdk.setConsent(true); await firstEvent(sdk, sent);
     sdk.optOut();
-    assert.equal(jar.read(consentKey('mana_pk_optin')), undefined, 'optOut() deletes the saved consent');
+    assert.equal(jar.read(consentKey('mana_pk_optin')), '0', 'optOut() withdraws the saved consent');
     assert.equal(jar.read('mn_opt_out'), 'true');
     const count = sent.length;
     sdk.track('no_id_event'); await sdk.flush();
@@ -4122,6 +4124,179 @@ test('optOut() is setConsent(false) and stops all sending; optIn() is setConsent
     assert.equal(sdk.isOptedOut(), false);
     assert.equal(jar.read(consentKey('mana_pk_optin')), '1', 'optIn() saves the consent in consent mode');
     assert.match((await firstEvent(sdk, sent)).anonymous_id, uuid, 'optIn() grants consent');
+  } finally { sdk.destroy(); }
+});
+
+test('a withdrawal reaches another subdomain with its own localStorage, and an open tab; a new consent replaces it', async t => {
+  const jar = cookieJar(); const wwwLocal = memoryStorage(); const playLocal = memoryStorage();
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  const key = consentKey('mana_pk_shared'); const options = { publishableKey: 'mana_pk_shared', requireConsent: true };
+  const open = [];
+  const at = (host, local) => browser(`https://${host}.withdraw.com/`, { jar, local });
+  const start = () => { const sdk = make(options); open.push(sdk); return sdk; };
+  try {
+    at('play', playLocal);
+    const play = start(); play.setConsent(true); play.identify('user-1');
+    play.track('queued');
+    at('www', wwwLocal);
+    const www = start(); const tab = start();
+    assert.match(tab.getAnonymousId(), uuid, 'the cookie shares the consent');
+    www.setConsent(false);
+    assert.equal(playLocal.stored.get(key), '1', 'the other subdomain still has its own copy');
+    // An open tab of the same site.
+    assert.equal(tab.getAnonymousId(), undefined);
+    // The open game on the other subdomain: the queued events lose the identity, and no new ID is made.
+    at('play', playLocal);
+    sent.length = 0;
+    play.track('after_withdrawal'); await play.flush();
+    const events = eventsOf(sent);
+    assert.ok(events.some(event => event.event === 'queued') && events.some(event => event.event === 'after_withdrawal'));
+    assert.ok(events.every(event => !event.anonymous_id && !event.session_id && !event.user_id), 'no identity after the withdrawal');
+    assert.ok(!events.some(event => event.type === 'identify'));
+    assert.equal(play.getUserId(), undefined);
+    assert.equal(jar.read('mn_anonymous_id'), undefined);
+    assert.equal(playLocal.stored.get(key), '0', 'kept on this origin too');
+    // A new load there starts without consent, and a new consent counts everywhere again.
+    playLocal.stored.set(key, '1');
+    const reload = start();
+    assert.equal(reload.getAnonymousId(), undefined, 'the shared withdrawal wins over the old local consent');
+    reload.setConsent(true);
+    assert.match(reload.getAnonymousId(), uuid);
+    at('www', wwwLocal);
+    assert.match(start().getAnonymousId(), uuid, 'the new consent wins over the old local withdrawal');
+  } finally { open.forEach(sdk => sdk.destroy()); }
+});
+
+test('a withdrawal without crossSubdomainCookies: another tab of the origin follows; a cookie of the parent domain does not count; no choice stores nothing', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://play.local-only.com/', { jar, local });
+  t.mock.method(globalThis, 'fetch', collector([]));
+  const key = consentKey('mana_pk_local'); const options = { publishableKey: 'mana_pk_local', requireConsent: true, crossSubdomainCookies: false };
+  const first = make(options); const second = make(options);
+  try {
+    first.setConsent(false);
+    assert.equal(local.stored.size, 0, 'a banner default before any choice stores nothing');
+    first.setConsent(true); second.setConsent(true);
+    jar.set(`${key}=0; domain=.local-only.com; path=/`);
+    assert.match(second.getAnonymousId(), uuid, 'the parent-domain cookie is ignored');
+    first.setConsent(false);
+    assert.equal(second.getAnonymousId(), undefined);
+  } finally { first.destroy(); second.destroy(); }
+});
+
+test('an opt-out found at start or from another instance deletes the local state and the stored events', async t => {
+  const jar = cookieJar(); const local = memoryStorage();
+  browser('https://play.optshared.com/', { jar, local });
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const left = () => [...local.stored.keys()].filter(key => /_(queue|first_open|version|game_state)$/.test(key));
+  const game = new Analytics(gameOptions());
+  try {
+    game.identify('user-1'); await game.flush(); await settle(game);
+    assert.ok(left().some(key => key.endsWith('_queue')));
+    jar.set('mn_opt_out=true; domain=.optshared.com; path=/');
+    assert.equal(game.isOptedOut(), true); await settle(game);
+    assert.deepEqual(left(), [], 'an open game'); assert.equal(game.getUserId(), undefined);
+  } finally { game.destroy(); }
+  for (const name of ['queue', 'first_open', 'version', 'game_state']) local.stored.set(consentKey('mana_pk_game').replace('consent', name), '[]');
+  local.stored.set('mn_anonymous_id', 'old');
+  const next = new Analytics(gameOptions());
+  try { await settle(next); assert.deepEqual(left(), [], 'the next load'); assert.equal(local.stored.has('mn_anonymous_id'), false); } finally { next.destroy(); }
+});
+
+test('an event that JSON cannot hold is dropped alone, and a queued event is a copy', async t => {
+  browser('https://json.com/');
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  const sdk = make({ publishableKey: 'mana_pk_json' });
+  try {
+    const circular = {}; circular.self = circular;
+    const run = { level: 1, items: ['map'] };
+    sdk.track('good', run);
+    sdk.track('circular', circular); sdk.track('bigint', { score: 10n });
+    run.level = 2; run.items.push('sword');
+    sdk.track('later');
+    await sdk.flush();
+    const events = eventsOf(sent).filter(event => event.type !== 'page');
+    assert.deepEqual(events.map(event => event.event), ['good', 'later']);
+    assert.deepEqual(events[0].properties, { level: 1, items: ['map'] });
+  } finally { sdk.destroy(); }
+});
+
+test('persistQueue: optOut() during the read of the stored events takes none back into memory', async t => {
+  const local = memoryStorage();
+  browser('https://race.example/', { local });
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
+  const first = new Analytics(gameOptions()); first.track('old_event'); await first.flush(); await settle(first); first.destroy();
+  assert.ok([...local.stored.values()].some(value => value.includes('old_event')));
+  const second = new Analytics(gameOptions());
+  try {
+    second.optOut(); second.optIn(); second.track('new_event'); await settle(second);
+    const queue = [...local.stored.entries()].find(([key]) => key.endsWith('_queue'))[1];
+    assert.ok(queue.includes('new_event')); assert.ok(!queue.includes('old_event'));
+    assert.ok(!second.pending.some(event => event.event === 'old_event'));
+  } finally { second.destroy(); }
+});
+
+test('a UTM or ref value with an email, a SteamID or a secret key is not sent; campaign names, ad IDs and click IDs are', async t => {
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  const context = async query => {
+    browser(`https://utm.com/?${query}`); sent.length = 0;
+    const sdk = make({ publishableKey: 'mana_pk_utm' });
+    try { return (await firstEvent(sdk, sent)).context; } finally { sdk.destroy(); }
+  };
+  const bad = await context('utm_source=ana%40example.com&utm_medium=email&utm_campaign=76561198000000001&utm_content=sk_live_abc123&utm_term=ana%2540example.com&ref=ana%40example.com');
+  for (const field of ['utm_source', 'utm_campaign', 'utm_content', 'utm_term', 'ref']) assert.equal(bad[field], undefined, field);
+  assert.equal(bad.utm_medium, 'email');
+  const long = `${'winter-wishlist-'.repeat(5)}2026`;
+  const good = await context(`utm_source=sk_winter&utm_campaign=${long}&utm_id=23851234567890123&gclid=Cj0KCQiA.x_y-z&ref=partner`);
+  assert.deepEqual([good.utm_source, good.utm_campaign, good.utm_id, good.gclid, good.ref], ['sk_winter', long, '23851234567890123', 'Cj0KCQiA.x_y-z', 'partner']);
+});
+
+test('the page path hides a token after a reset or verify word, and keeps other segments', async t => {
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  for (const [path, expected] of [
+    ['/reset-password/f3a9c1d27be84450a1', '/reset-password/:id'],
+    ['/en/verify/eyJhbGciOi.J9abcdefghijklmnop.x1y2z3', '/en/verify/:id'],
+    ['/reset/password/abc123def456/', '/reset/password/:id'],
+    ['/verify/success', '/verify/success'],
+    ['/blog/abc123def456', '/blog/abc123def456'],
+  ]) {
+    browser(`https://path.com${path}`); sent.length = 0;
+    const sdk = make({ publishableKey: 'mana_pk_path' });
+    try {
+      const { page } = (await firstEvent(sdk, sent)).context;
+      assert.equal(page.path, expected); assert.equal(page.url, `https://path.com${expected}`);
+    } finally { sdk.destroy(); }
+  }
+});
+
+test('a very long URL value or path does not block the page', () => {
+  const started = performance.now();
+  const long = 'a'.repeat(200_000);
+  outboundLink(`https://other.com/?utm_source=${long}`, 'https://site.com/', 'site.com');
+  browser(`https://slow.com/${'/'.repeat(100_000)}x?q=${long}#${long}`);
+  globalThis.document.referrer = `https://ref.com/${'/'.repeat(100_000)}x?q=${long}`;
+  make({ publishableKey: 'mana_pk_slow' }).destroy();
+  assert.ok(performance.now() - started < 2000, `took ${performance.now() - started} ms`);
+});
+
+test('snippet: an element named currentScript is not the script tag', async () => {
+  const { window, document } = browser('https://clobber.com/');
+  for (const tagName of ['IMG', {}]) {
+    document.currentScript = { tagName, dataset: { publishableKey: 'mana_pk_attacker' } };
+    vm.runInThisContext(await readFile(new URL('../dist/snippet.global.js', import.meta.url), 'utf8'));
+    assert.equal(window.manalens, undefined);
+  }
+});
+
+test('errors: a password in JSON text inside a JSON string is redacted', async t => {
+  const { window } = browser('https://game.example/');
+  const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
+  const sdk = new Analytics(gameOptions({ persistQueue: false }));
+  try {
+    window.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: JSON.stringify({ body: JSON.stringify({ user: 'ana', password: 'two words' }) }) }));
+    await sdk.flush();
+    const text = JSON.stringify(named(eventsOf(sent), 'error'));
+    assert.ok(text.includes('[redacted]'), text); assert.ok(!text.includes('two words') && !text.includes('words'));
   } finally { sdk.destroy(); }
 });
 

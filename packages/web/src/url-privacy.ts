@@ -3,6 +3,7 @@
 // (packages/shared/src/url-privacy.ts in the Manalens monorepo), which applies
 // the same rules again, plus the project's "Remove these query parameters".
 import { campaignKeys, clickNetworks } from './attribution-contract';
+import { decode, decodings, emailPattern } from './personal-value';
 
 /** Names that are always removed (lower case). */
 export const builtInExcludedQueryParams = [
@@ -58,13 +59,8 @@ export function isExcludedParamName(name: string, extra: ReadonlySet<string> = n
 
 const secretPrefix = /^(cs_live_|cs_test_|sk_|rk_|whsec_|mana_sk_|mana_api_)/i;
 const dotToken = /^[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]{4,}){1,2}$/;
-const email = /[^\s@/?#&=]+@[^\s@/?#&=]+\.[A-Za-z]{2,}/;
 const steamId = /(?:^|\D)\d{17}(?:\D|$)/;
 const tokenCharacters = /^[A-Za-z0-9_\-+/=.~%:]+$/;
-const decodeOnce = (value: string): string => { try { return decodeURIComponent(value.replace(/\+/g, ' ')); } catch { return value; } };
-/** The value, decoded once and twice (a value can hold an encoded URL or encoded pairs). */
-const decodings = (value: string): string[] => { const once = decodeOnce(value); return [value, once, decodeOnce(once)]; };
-const decode = decodeOnce;
 
 /**
  * True when a value looks like a secret or a personal value, whatever its
@@ -79,7 +75,7 @@ export function looksLikeSecret(raw: string): boolean {
     if (!value) return false;
     if (secretPrefix.test(value)) return true;
     if (dotToken.test(value) && value.split('.').some(part => part.length >= 16)) return true;
-    if (email.test(value) || steamId.test(value)) return true;
+    if (emailPattern.test(value) || steamId.test(value)) return true;
     return value.length > 64 && tokenCharacters.test(value);
   });
 }
@@ -127,6 +123,22 @@ function identifierSegment(raw: string): boolean {
 /** A path-like part (`/letters/abc123def456`): each identifier segment becomes `:id`; route words stay. */
 export function cleanSegments(path: string): string {
   return path.split('/').map(segment => (segment && identifierSegment(segment) ? ':id' : segment)).join('/');
+}
+
+/** A route word before a one-time token (`/reset-password/<token>`, `/verify/<token>`, `/magic-link/<token>`). */
+const tokenRoute = /(?:^|[-_])(?:reset|password|verify|verification|confirm|confirmation|activate|activation|magic|invite|invitation|unsubscribe|token)(?:[-_]|$)/i;
+
+/** The page path to send: `:id` in place of an identifier or a token right after a route word such as `reset` or `verify`. Other segments stay. */
+export function cleanPagePath(path: string): string {
+  const segments = path.split('/');
+  return segments.map((segment, index) => (index > 0 && segment && tokenRoute.test(segments[index - 1]!) && identifierSegment(segment) ? ':id' : segment)).join('/');
+}
+
+/** `path` without the slashes at its end. A loop: `/\/+$/` is quadratic on a path with many slashes. */
+export function trimEndSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') end--;
+  return path.slice(0, end);
 }
 
 /** The query string (without `?`) to store: the URL's query without the removed parameters. */

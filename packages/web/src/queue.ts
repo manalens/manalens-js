@@ -38,6 +38,8 @@ export class PersistentQueue {
   private backend: Backend = 'local';
   private db?: Promise<IDBDatabase | undefined>;
   private seq = 0;
+  /** Counts clear(): a load() that started before it returns and keeps nothing. */
+  private clears = 0;
   /** A change not yet written to localStorage. */
   private localDirty = false;
 
@@ -45,6 +47,7 @@ export class PersistentQueue {
 
   /** Read the stored events: in order, at most 1000, none too old. */
   load(now = Date.now()): Promise<AnalyticsEvent[]> {
+    const clears = this.clears;
     return this.run(async () => {
       let stored: Entry[] = [];
       const db = await this.open();
@@ -53,6 +56,8 @@ export class PersistentQueue {
       }
       // Events stored while IndexedDB was not available are read too.
       stored = stored.concat(readLocalEntries(this.name));
+      // clear() during the read: its delete runs after this operation. Do not take the events back into memory.
+      if (clears !== this.clears) return [];
       // Events put since load() was called are newer: they stay after the stored ones.
       const fresh = [...this.entries.values()];
       this.entries.clear();
@@ -67,6 +72,7 @@ export class PersistentQueue {
       for (const entry of fresh) { this.entries.delete(entry.id); this.entries.set(entry.id, entry); }
       this.trim();
       if (restored !== stored.length || this.entries.size !== restored) await this.rewrite();
+      if (clears !== this.clears) return [];
       const freshIds = new Set(fresh.map(entry => entry.id));
       return [...this.entries.values()].filter(entry => !freshIds.has(entry.id)).map(entry => entry.event);
     }, []);
@@ -120,6 +126,7 @@ export class PersistentQueue {
 
   /** Delete every stored event (optOut(), setConsent(false), an excluded timezone). */
   clear(): Promise<void> {
+    this.clears++;
     this.entries.clear();
     return this.run(async () => {
       removeLocal(this.name);

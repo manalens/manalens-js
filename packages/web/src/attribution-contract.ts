@@ -1,4 +1,6 @@
 // Keep this capture contract aligned with the standalone SDK / collector.
+import { isPersonalCampaign } from './personal-value';
+
 export const campaignKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic'] as const;
 export const clickNetworks = [['gclid', 'google'], ['gbraid', 'google'], ['wbraid', 'google'], ['fbclid', 'meta'], ['msclkid', 'microsoft'], ['ttclid', 'tiktok'], ['twclid', 'twitter'], ['li_fat_id', 'linkedin'], ['rdt_cid', 'reddit'], ['ScCid', 'snapchat']] as const;
 export const paidSources = ['google', 'meta', 'microsoft', 'tiktok', 'twitter', 'linkedin', 'reddit', 'snapchat', 'paid_utm'] as const;
@@ -8,6 +10,12 @@ export function safeCampaign(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim() || value.length > 255 || forbidden.test(value) || /^\s*(javascript|data|vbscript):/i.test(value)) return undefined;
   return value;
 }
+/** A UTM or `ref` value: also not an email address, a SteamID or a secret key. Click IDs do not use this rule. */
+function safeLabel(value: unknown): string | undefined {
+  const safe = safeCampaign(value);
+  return safe && !isPersonalCampaign(safe) ? safe : undefined;
+}
+const labelKeys = new Set<string>([...campaignKeys, 'ref']);
 /** All network tokens survive; click_id is only a deterministic compatibility winner. */
 export function attributionContext(input: Record<string, unknown>, url?: URL, excludedParams: readonly string[] = []): Record<string, string> {
   const excluded = new Set(excludedParams.filter(name => typeof name === 'string').map(name => name.trim().toLowerCase()));
@@ -15,10 +23,11 @@ export function attributionContext(input: Record<string, unknown>, url?: URL, ex
   const param = (key: string) => (excluded.has(key.toLowerCase()) ? null : url?.searchParams.get(key));
   const fields: Record<string, string> = {};
   for (const key of [...campaignKeys, ...clickNetworks.map(([key]) => key), 'gad_source', 'ref']) {
-    const value = safeCampaign(input[key]) || safeCampaign(param(key));
+    const safe = labelKeys.has(key) ? safeLabel : safeCampaign;
+    const value = safe(input[key]) || safe(param(key));
     if (value) fields[key] = value;
   }
-  fields.ref ||= safeCampaign(param('referral')) || safeCampaign(param('referral_code')) || '';
+  fields.ref ||= safeLabel(param('referral')) || safeLabel(param('referral_code')) || '';
   if (!fields.ref) delete fields.ref;
   const click = clickNetworks.find(([key]) => fields[key]);
   const legacySource = safeCampaign(input.paid_source);

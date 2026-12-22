@@ -7,7 +7,9 @@ declare global {
 }
 
 if (typeof document !== 'undefined') {
-  const script = document.currentScript as HTMLScriptElement | null;
+  // An element named `currentScript` (`<img name="currentScript">`) can replace document.currentScript: use a real script only.
+  const current = document.currentScript as HTMLScriptElement | null;
+  const script = typeof current?.tagName === 'string' && current.tagName.toUpperCase() === 'SCRIPT' ? current : null;
   const publishableKey = script?.dataset.publishableKey;
   const endpoint = script?.dataset.endpoint;
   if (publishableKey) {

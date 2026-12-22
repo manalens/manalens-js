@@ -149,10 +149,11 @@ export function cleanMessage(text: string): string {
   out = out.replace(/(bearer )([^\s"'<>()]+)/gi, (_all, name: string, value: string) => value === '[redacted]' ? name + value : `${name}[redacted]`);
   // A value is redacted up to its closing quote or the end of the text. Once the separator matches, the value
   // always matches, so each run of text is scanned once.
-  out = out.replace(/(authorization|key|token|secret|password)(["']?\s{0,16}[:=]\s{0,16})("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s"'<>()&,;\]}]+)/gi, (_all, name: string, sep: string, value: string) => {
+  out = out.replace(/(authorization|key|token|secret|password)((?:\\{0,8}["'])?\s{0,16}[:=]\s{0,16})(\\{0,8}"[^"]*(?:"|$)|\\{0,8}'[^']*(?:'|$)|[^\s"'<>()&,;\]}]+)/gi, (_all, name: string, sep: string, value: string) => {
     if (/^\[redacted\]$/.test(value)) return name + sep + value;
-    const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
-    return `${name}${sep}${quote}[redacted]${quote && value.endsWith(quote) && value.length > 1 ? quote : ''}`;
+    // The quote can have backslashes before it: JSON text inside a JSON string (`\"password\":\"...\"`).
+    const quote = /^\\*["']/.exec(value)?.[0] ?? '';
+    return `${name}${sep}${quote}[redacted]${quote && value.length > quote.length && value.endsWith(quote) ? quote : ''}`;
   });
   out = out.replace(/eyJ[A-Za-z0-9_-]{0,2048}\.[A-Za-z0-9_-]{0,2048}\.[A-Za-z0-9_-]{1,2048}/g, '[redacted]');
   out = out.replace(/[A-Za-z0-9_\-+/=]{24,}/g, run => {

@@ -141,7 +141,8 @@ export interface AnalyticsOptions {
    * or written (except the saved consent `mn_<hash>_consent` and the opt-out flag),
    * and events carry no anonymous_id / session_id / user_id, until
    * setConsent(true). setConsent(true) saves the consent for one year, so
-   * later page loads start with consent. With Global Privacy Control on
+   * later page loads start with consent. setConsent(false) saves a withdrawal,
+   * which other open tabs and subdomains follow. With Global Privacy Control on
    * (`navigator.globalPrivacyControl`), a saved consent is not used; a call
    * to setConsent(true) on the page still grants. For sites behind a consent
    * banner (e.g. EU visitors).

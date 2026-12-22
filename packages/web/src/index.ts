@@ -2,7 +2,7 @@ import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
 import { DeviceSystem } from './device';
 import { automatedBrowser } from './automation';
-import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, readConsent, readOptOut, readSessionId, type ServerCookie, readUserId, touchSession, writeConsent, writeOptOut, writeUserId } from './identity';
+import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, keepWithdrawal, readConsent, readOptOut, readSessionId, type ServerCookie, readUserId, touchSession, writeConsent, writeOptOut, writeUserId } from './identity';
 import { IDENTITY_KEYS, isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
 import { BREADCRUMBS, cleanFile, cleanMessage, ErrorLimiter, errorProperties, firstFrame, type ErrorInput, type TrackErrorOptions } from './errors';
 import { HANG_THRESHOLD_MS, HangWatchdog, hangPlace, MAX_HANG_THRESHOLD_MS, MIN_HANG_THRESHOLD_MS, type Hang } from './hang';
@@ -370,6 +370,8 @@ export class Analytics {
     // In consent mode, no cookie or localStorage is touched until setConsent(true).
     // The opt-out flag is a strictly necessary preference: honour it in every mode.
     this.optedOut = readOptOut(this.keys.optOut);
+    // The opt-out can come from another subdomain, which cannot delete the local state of this one.
+    if (this.optedOut) this.forgetAfterOptOut();
     // An excluded timezone is visitor-level: nothing is sent, nothing stored,
     // and an existing identity is deleted (deletion needs no consent).
     this.timezoneExcluded = timezoneExcluded(this.options.tracking?.excludeTimezones);
@@ -377,7 +379,9 @@ export class Analytics {
     // Consent mode: a consent that setConsent(true) saved on an earlier load
     // (P-2980). Global Privacy Control wins over a saved consent; a call to
     // setConsent(true) on this load still grants.
-    if (this.options.requireConsent && !this.optedOut && readConsent(this.keys.consent, this.options.crossSubdomainCookies)) {
+    const saved = this.options.requireConsent && !this.optedOut ? readConsent(this.keys.consent, this.options.crossSubdomainCookies) : undefined;
+    if (saved === 'withdrawn') { keepWithdrawal(this.keys.consent); this.forgetGameState(); }
+    if (saved === 'granted') {
       if (globalPrivacyControl()) this.logger.log('info', 'Global Privacy Control is on: the saved consent is not used');
       else this.consent = true;
     }
@@ -618,20 +622,28 @@ export class Analytics {
    * Consent mode (`requireConsent: true`): `setConsent(true)` starts the
    * persistent identity and saves the consent (`mn_<hash>_consent`, one year, per project), so
    * later page loads start with consent; with Global Privacy Control on, a
-   * saved consent is not used. `setConsent(false)` deletes the saved consent,
-   * clears all identity storage and strips identity from queued events.
+   * saved consent is not used. `setConsent(false)` replaces a saved consent
+   * with a withdrawal (`0`), which the other open tabs and subdomains follow
+   * (followWithdrawnConsent), clears all identity storage and strips identity
+   * from queued events.
    * Events without consent carry no anonymous_id, session_id or user_id.
    * Also works without requireConsent (then nothing is saved). It does not
    * lift an optOut(): only optIn() does.
    */
   setConsent(granted: boolean): void {
+    // Before the change of this.consent: active() follows a withdrawal of another tab, which this call replaces.
+    const active = this.active();
+    const hadConsent = this.consent === true;
     if (!granted) this.identityGeneration++;
     // Nothing from before consent reaches a later error.
     if (granted && !this.identityAllowed()) this.breadcrumbs = [];
     this.consent = granted;
     if (typeof window === 'undefined' || this.options.disabled) return;
-    if (!granted) writeConsent(this.keys.consent, false, this.options.crossSubdomainCookies);
-    else if (this.options.requireConsent && this.active()) writeConsent(this.keys.consent, true, this.options.crossSubdomainCookies);
+    // A withdrawal is saved only when there was a consent: a banner that calls setConsent(false) before any choice stores nothing.
+    const save = granted ? this.options.requireConsent && active : (this.options.requireConsent && hadConsent) || readConsent(this.keys.consent, this.options.crossSubdomainCookies);
+    if (save) {
+      writeConsent(this.keys.consent, granted, this.options.crossSubdomainCookies);
+    }
     if (granted) {
       this.loadIdentity();
       this.restorePersisted();
@@ -650,13 +662,32 @@ export class Analytics {
       return;
     }
     this.clearIdentityStorage();
+    this.forgetConsentedState();
+  }
+
+  /** After a withdrawal: no identity in memory or on queued events, no stored events, no first open, no game session or error history. */
+  private forgetConsentedState(): void {
     this.userId = undefined;
     this.deferredIdentify = undefined;
     this.deferredTraits = undefined;
     this.pendingAlias = undefined;
     this.pending = stripIdentity(this.pending);
-    // No consent: no stored events, no first open, no game session or error history.
     this.forgetGameState();
+  }
+
+  /**
+   * Consent mode: a consent withdrawn in another tab or on another subdomain
+   * counts here too, before the next event gets an ID or is sent. The identity
+   * cookies are not cleared again: the other tab did it, and another project
+   * on the domain can have a new ID in them.
+   */
+  private followWithdrawnConsent(): void {
+    if (!this.options.requireConsent || this.consent !== true || readConsent(this.keys.consent, this.options.crossSubdomainCookies) !== 'withdrawn') return;
+    this.identityGeneration++;
+    this.consent = false;
+    keepWithdrawal(this.keys.consent);
+    this.forgetConsentedState();
+    this.logger.log('info', 'Consent withdrawn in another tab or on another subdomain');
   }
 
   /** Forget the user ID, anonymous ID and session. The next event starts a fresh identity. */
@@ -832,7 +863,9 @@ export class Analytics {
   }
 
   private active(): boolean {
-    return !this.stopped && !this.options.disabled && !this.optedOut && !this.timezoneExcluded && typeof window !== 'undefined' && !this.followSharedOptOut();
+    if (this.stopped || this.options.disabled || this.optedOut || this.timezoneExcluded || typeof window === 'undefined' || this.followSharedOptOut()) return false;
+    this.followWithdrawnConsent();
+    return true;
   }
 
   /**
@@ -849,8 +882,19 @@ export class Analytics {
     this.pending = [];
     this.cancelPendingPage();
     this.optedOut = true;
+    this.forgetAfterOptOut();
     this.logger.log('info', 'Opted out by another Manalens instance on this domain');
     return true;
+  }
+
+  /** An opt-out that this instance found (stored, or of another instance): delete the identity and the local state, also the copies of this origin. */
+  private forgetAfterOptOut(): void {
+    this.clearIdentityStorage();
+    this.userId = undefined;
+    this.deferredIdentify = undefined;
+    this.deferredTraits = undefined;
+    this.pendingAlias = undefined;
+    this.forgetGameState();
   }
 
   /** The current host or path is in tracking.excludeHosts / excludePaths. Checked per event. */
@@ -912,8 +956,7 @@ export class Analytics {
     const at = Date.parse(originalTimestamp);
     const identity = this.identityAllowed() ? this.identity(Number.isFinite(at) ? at : Date.now()) : undefined;
     const payload = this.build(type, event, typeof properties === 'function' ? properties() : properties, originalTimestamp, identity, context, traits);
-    this.push(payload);
-    return payload;
+    return this.push(payload);
   }
 
   /** The identity of a new event. In game mode, a new session ID first ends the old game session and starts a new one. */
@@ -956,7 +999,22 @@ export class Analytics {
     return system ? { system } : {};
   }
 
-  private push(payload: AnalyticsEvent): void {
+  /**
+   * Queue a copy of the event, as it is now: a later change of an object that
+   * the site passed does not change the event. An event that JSON cannot hold
+   * (a circular object, a BigInt) is dropped alone and returns undefined: in
+   * the queue it would make every send fail.
+   */
+  private push(event: AnalyticsEvent): AnalyticsEvent | undefined {
+    let payload: AnalyticsEvent;
+    try {
+      const json = JSON.stringify(event);
+      payload = JSON.parse(json) as AnalyticsEvent;
+      this.sizes.set(payload, utf8Bytes(json));
+    } catch {
+      this.logger.log('error', `Dropped ${event.type}${event.event ? ` ${event.event}` : ''}: the properties or traits cannot be JSON (a circular object or a BigInt)`);
+      return undefined;
+    }
     this.pending.push(payload);
     // Only events with an identity: no breadcrumbs before consent or on an excluded page.
     if (this.game && payload.type === 'track' && payload.event && payload.event !== 'error' && this.identityAllowed() && !this.pageExcluded()) {
@@ -967,6 +1025,7 @@ export class Analytics {
     this.logger.log('debug', `Queued ${payload.type}${payload.event ? ` ${payload.event}` : ''}`);
     this.limitQueue();
     if (this.pending.length >= this.options.batchSize) void this.flushDue();
+    return payload;
   }
 
   /** Ends the open game session with `session_end` (`duration_s`, and `errors_dropped` when errors were dropped). */
