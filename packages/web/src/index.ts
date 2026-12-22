@@ -199,6 +199,7 @@ export class Analytics {
   private warnedProtectedTraits = false;
   /** Cross-domain tracking: the anonymous ID from `mn_aid`, sent as an `alias` event once identity is allowed. */
   private pendingAlias?: string;
+  private linkCode?: { code: string; id: string; at: number };
   private readonly keys: { anonymousId: string; sessionId: string; userId: string; optOut: string; consent: string; firstOpen: string; version: string; gameState: string; queue: string };
   /** Game mode (P-2800): game_open, sessions and errors. Only with a valid app option. */
   private readonly game: boolean;
@@ -783,13 +784,29 @@ export class Analytics {
     if (!id) return url;
     let target: URL;
     try { target = new URL(url, typeof location === 'undefined' ? undefined : location.href); } catch { return url; }
-    target.searchParams.set(CROSS_DOMAIN_PARAM, id);
+    const code = this.crossDomainCode(id);
+    if (!code) return url;
+    target.searchParams.set(CROSS_DOMAIN_PARAM, code);
     return target.toString();
   }
 
   /**
+   * The link code of a cross-domain link: a UUID of version 8, so the server
+   * can tell it from an anonymous ID (version 4). One `alias` event with
+   * `link_id` ties the code to this browser. Undefined when it is not recorded.
+   */
+  private crossDomainCode(id: string): string | undefined {
+    const now = Date.now(), last = this.linkCode;
+    if (last && last.id === id && now >= last.at && now - last.at < LINK_CODE_REUSE_MS) return last.code;
+    const uuid = randomId(), code = `${uuid.slice(0, 14)}8${uuid.slice(15)}`;
+    if (!this.enqueue('track', ALIAS_EVENT, { link_id: code })) return undefined;
+    this.linkCode = { code, id, at: now };
+    return code;
+  }
+
+  /**
    * Send the cross-domain alias once: a `track` event `alias` with
-   * `previous_id`, the anonymous ID from `mn_aid`. This browser keeps its
+   * `previous_id`, the value of `mn_aid`. This browser keeps its
    * own anonymous ID. It waits for consent and for an allowed page. It is
    * dropped after opt-out, reset() or setConsent(false), and when the ID is
    * this browser's own ID.
@@ -1645,9 +1662,11 @@ function retryableStatus(status: number): boolean {
   return status === 408 || status === 429 || (status >= 500 && status <= 599);
 }
 
-/** Cross-domain tracking: `?mn_aid=<anonymous ID>`, linked with an `alias` event. */
+/** Cross-domain tracking: `?mn_aid=<link code>` (the anonymous ID from an older SDK), linked with an `alias` event. */
 const CROSS_DOMAIN_PARAM = 'mn_aid';
 const ALIAS_EVENT = 'alias';
+/** Calls of getCrossDomainUrl() in this time share one link code and one event. */
+const LINK_CODE_REUSE_MS = 60_000;
 const CROSS_DOMAIN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**

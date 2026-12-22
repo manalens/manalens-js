@@ -1544,13 +1544,19 @@ test('cross-domain tracking: an own ID sends no alias, and the URL is unchanged 
   } finally { sdk.destroy(); delete globalThis.history; }
 });
 
-test('getCrossDomainUrl: sets mn_aid to the anonymous ID; the website SDK reads it back', async t => {
+test('getCrossDomainUrl: sets mn_aid to a link code; the website SDK reads it back', async t => {
   browser('https://html-classic.itch.zone/html/123/index.html');
   const game = make({ publishableKey: 'mana_pk_alias_game' });
   try {
-    const id = game.getAnonymousId();
+    const own = game.getAnonymousId(), made = [];
+    t.mock.method(globalThis, 'fetch', collector(made));
     const link = new URL(game.getCrossDomainUrl('https://yourgame.com/buy?ref=demo#top'));
-    assert.equal(link.searchParams.get('mn_aid'), id, 'only the anonymous ID, no timestamp');
+    const id = link.searchParams.get('mn_aid');
+    assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, 'a version 8 UUID');
+    assert.notEqual(id, own, 'the anonymous ID is not in the link');
+    assert.equal(game.getCrossDomainUrl('https://yourgame.com/buy?ref=demo#top'), link.toString(), 'a call in the same 60 seconds has the same code');
+    await game.flush();
+    assert.deepEqual(aliases(made).map(event => [event.anonymous_id, event.properties]), [[own, { link_id: id }]], 'one event ties the code to the game');
     assert.equal(link.searchParams.get('ref'), 'demo', 'other parameters stay');
     assert.equal(link.hash, '#top', 'the hash stays');
     assert.equal(link.toString(), `https://yourgame.com/buy?ref=demo&mn_aid=${id}#top`);
@@ -1569,6 +1575,9 @@ test('getCrossDomainUrl: sets mn_aid to the anonymous ID; the website SDK reads 
       assert.deepEqual(aliases(sent).map(event => event.properties), [{ previous_id: id }]);
       assert.equal(globalThis.location.href, 'https://yourgame.com/buy?ref=demo#top', 'removed from the address bar');
     } finally { site.destroy(); delete globalThis.history; }
+    // After 60 seconds a link has a new code.
+    const realNow = Date.now;
+    try { Date.now = () => realNow() + 60_000; assert.notEqual(new URL(game.getCrossDomainUrl('https://yourgame.com/')).searchParams.get('mn_aid'), id); } finally { Date.now = realNow; }
     // Opted out: no ID, the URL is unchanged.
     game.optOut();
     assert.equal(game.getCrossDomainUrl('https://yourgame.com/buy'), 'https://yourgame.com/buy');

@@ -669,14 +669,14 @@ storage.
 
 ## Cross-domain tracking
 
-A game or another domain can open your website with a link that keeps its player. The link has a `mn_aid` parameter that holds the anonymous ID of the game or the other site. Make the link with `getCrossDomainUrl(url)` in this SDK (for example in a browser game on another domain, such as the itch.io frame). The game SDKs have the same function: `get_cross_domain_url(url)` in Godot and `GetCrossDomainUrl(url)` in Unity and Unreal.
+A game or another domain can open your website with a link that keeps its player. The link has a `mn_aid` parameter that holds a link code: a new random UUID. The SDK that makes the link sends one `alias` event with `link_id`, so Manalens knows which player the code belongs to. Make the link with `getCrossDomainUrl(url)` in this SDK (for example in a browser game on another domain, such as the itch.io frame). The game SDKs have the same function: `get_cross_domain_url(url)` in Godot and `GetCrossDomainUrl(url)` in Unity and Unreal.
 
 When the page loads, the SDK:
 
 1. Removes `mn_aid` from the address bar (`history.replaceState`). Other parameters and the hash stay.
-2. Sends one `track` event `alias` with `previous_id` (the anonymous ID from the link). The browser keeps its own anonymous ID.
+2. Sends one `track` event `alias` with `previous_id` (the code from the link). The browser keeps its own anonymous ID.
 
-Manalens then counts the browser and the game install as one player, without `identify()`. Only a UUID counts. In consent mode the event waits for `setConsent(true)`. `setConsent(false)`, `optOut()` and `reset()` drop it. No event is sent when the ID is the browser's own ID. No setup is needed on the website.
+Manalens then counts the browser and the game install as one player, without `identify()`. Only the first browser that opens a link joins the player, so a shared link does not join other players. Only a UUID counts. In consent mode the event waits for `setConsent(true)`. `setConsent(false)`, `optOut()` and `reset()` drop it. No event is sent when the ID is the browser's own ID. No setup is needed on the website.
 
 From a browser game:
 
@@ -684,7 +684,7 @@ From a browser game:
 button.onclick = () => window.open(manalens.getCrossDomainUrl('https://yourgame.com/buy'), '_blank');
 ```
 
-An existing `mn_aid` in the URL is replaced. Before consent, after `optOut()` or on an excluded page it returns the URL unchanged. Redirects on your site must keep the `mn_aid` parameter.
+Call it when the player clicks: calls in the same 60 seconds share one code and one event. An existing `mn_aid` in the URL is replaced. Before consent, after `optOut()` or on an excluded page it returns the URL unchanged. Redirects on your site must keep the `mn_aid` parameter.
 
 ## Bots
 
