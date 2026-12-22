@@ -1,5 +1,11 @@
 # @manalens/node
 
+## 0.7.1
+
+### Patch Changes
+
+- 78196a7: A `NaN` option, such as `retryCount`, uses its default. Before, a `NaN` `retryCount` retried without end. A queued event is a copy, so a later change of the object that you passed does not change the event.
+
 ## 0.7.0
 
 ### Minor Changes
