@@ -125,13 +125,21 @@ export function cleanSegments(path: string): string {
   return path.split('/').map(segment => (segment && identifierSegment(segment) ? ':id' : segment)).join('/');
 }
 
-/** A route word before a one-time token (`/reset-password/<token>`, `/verify/<token>`, `/magic-link/<token>`). */
-const tokenRoute = /(?:^|[-_])(?:reset|password|verify|verification|confirm|confirmation|activate|activation|magic|invite|invitation|unsubscribe|token)(?:[-_]|$)/i;
+/** Route words before a one-time token (`/reset-password/<token>`, `/verifyEmail/<token>`, `/magic-link/<token>`). */
+const tokenRouteWords = new Set(['reset', 'password', 'verify', 'verification', 'confirm', 'confirmation', 'activate', 'activation', 'magic', 'invite', 'invitation', 'unsubscribe', 'token']);
 
-/** The page path to send: `:id` in place of an identifier or a token right after a route word such as `reset` or `verify`. Other segments stay. */
+/**
+ * The page path to send: `:id` in place of each identifier or token anywhere
+ * after a route word such as `reset` or `verify` (`/reset/MQ/<token>`,
+ * `/email/verify/1/<hash>`). Other segments stay.
+ */
 export function cleanPagePath(path: string): string {
-  const segments = path.split('/');
-  return segments.map((segment, index) => (index > 0 && segment && tokenRoute.test(segments[index - 1]!) && identifierSegment(segment) ? ':id' : segment)).join('/');
+  let afterRoute = false;
+  return path.split('/').map(segment => {
+    if (afterRoute && segment && identifierSegment(segment)) return ':id';
+    afterRoute ||= nameWords(decode(segment)).some(word => tokenRouteWords.has(word));
+    return segment;
+  }).join('/');
 }
 
 /** `path` without the slashes at its end. A loop: `/\/+$/` is quadratic on a path with many slashes. */

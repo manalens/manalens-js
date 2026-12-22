@@ -2,7 +2,7 @@ import { deviceDetails, pageContext, utcOffset } from './attribution';
 import { acquisitionKeys } from './attribution-contract';
 import { DeviceSystem } from './device';
 import { automatedBrowser } from './automation';
-import { clearAnonymousId, clearSessionId, clearUserId, currentSessionId, generateAnonymousId, randomId, keepWithdrawal, readConsent, readOptOut, readSessionId, type ServerCookie, readUserId, touchSession, writeConsent, writeOptOut, writeUserId } from './identity';
+import { clearAnonymousId, clearSessionId, clearUserId, clearWindowIdentity, currentSessionId, generateAnonymousId, randomId, keepWithdrawal, readConsent, readOptOut, readSessionId, type ServerCookie, readUserId, touchSession, writeConsent, writeOptOut, writeUserId } from './identity';
 import { IDENTITY_KEYS, isHttpPage, readLocal, removeLocal, storageKey, turnCookiesOffOnAppPage, writeLocal } from './storage';
 import { BREADCRUMBS, cleanFile, cleanMessage, ErrorLimiter, errorProperties, firstFrame, type ErrorInput, type TrackErrorOptions } from './errors';
 import { HANG_THRESHOLD_MS, HangWatchdog, hangPlace, MAX_HANG_THRESHOLD_MS, MIN_HANG_THRESHOLD_MS, type Hang } from './hang';
@@ -677,15 +677,16 @@ export class Analytics {
 
   /**
    * Consent mode: a consent withdrawn in another tab or on another subdomain
-   * counts here too, before the next event gets an ID or is sent. The identity
-   * cookies are not cleared again: the other tab did it, and another project
-   * on the domain can have a new ID in them.
+   * counts here too, before the next event gets an ID or is sent. The shared
+   * identity storage is not cleared again: the other tab did it, and another
+   * project on the domain can have a new ID in it. The copies of this window go.
    */
   private followWithdrawnConsent(): void {
     if (!this.options.requireConsent || this.consent !== true || readConsent(this.keys.consent, this.options.crossSubdomainCookies) !== 'withdrawn') return;
     this.identityGeneration++;
     this.consent = false;
     keepWithdrawal(this.keys.consent);
+    clearWindowIdentity(this.keys);
     this.forgetConsentedState();
     this.logger.log('info', 'Consent withdrawn in another tab or on another subdomain');
   }

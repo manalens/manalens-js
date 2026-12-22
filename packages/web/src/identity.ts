@@ -161,6 +161,17 @@ export function clearUserId(key: string): void {
   if (cookiesAreOff()) removeSession(key);
 }
 
+/**
+ * Forget the copies of the identity that only this window has: page memory,
+ * and the user ID in sessionStorage on an installed-app page. Another tab
+ * cannot delete them.
+ */
+export function clearWindowIdentity(keys: { anonymousId: string; sessionId: string; userId: string }): void {
+  volatile.delete(keys.anonymousId);
+  volatile.delete(keys.sessionId);
+  if (cookiesAreOff()) removeSession(keys.userId);
+}
+
 /** Persistent opt-out flag: one-year cookie plus a localStorage copy. */
 export function readOptOut(key: string): boolean {
   return getCookie(key) === 'true' || readLocal(key) === 'true';

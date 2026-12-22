@@ -4184,6 +4184,25 @@ test('a withdrawal without crossSubdomainCookies: another tab of the origin foll
   } finally { first.destroy(); second.destroy(); }
 });
 
+test('installed app: a withdrawal in another window also forgets the user ID that only this window has', async t => {
+  const local = memoryStorage(); const windows = [memoryStorage(), memoryStorage()];
+  browser('app://game/index.html', { local });
+  const use = index => Object.defineProperty(globalThis.window, 'sessionStorage', { configurable: true, value: windows[index] });
+  t.mock.method(globalThis, 'fetch', collector([]));
+  const options = gameOptions({ persistQueue: false, requireConsent: true });
+  use(0); const first = new Analytics(options); first.setConsent(true);
+  use(1); const second = new Analytics(options);
+  try {
+    await second.identify('user-1');
+    assert.equal(windows[1].stored.get('mn_user_id'), 'user-1');
+    use(0); first.setConsent(false);
+    use(1); assert.equal(second.getAnonymousId(), undefined);
+    assert.equal(windows[1].stored.has('mn_user_id'), false);
+    second.setConsent(true);
+    assert.equal(second.getUserId(), undefined, 'the old user does not come back');
+  } finally { first.destroy(); second.destroy(); }
+});
+
 test('an opt-out found at start or from another instance deletes the local state and the stored events', async t => {
   const jar = cookieJar(); const local = memoryStorage();
   browser('https://play.optshared.com/', { jar, local });
@@ -4257,6 +4276,10 @@ test('the page path hides a token after a reset or verify word, and keeps other 
     ['/reset-password/f3a9c1d27be84450a1', '/reset-password/:id'],
     ['/en/verify/eyJhbGciOi.J9abcdefghijklmnop.x1y2z3', '/en/verify/:id'],
     ['/reset/password/abc123def456/', '/reset/password/:id'],
+    ['/reset/MQ/c8xq2f-9a7b3c1d5e6f7a8b9c0d', '/reset/MQ/:id'],
+    ['/email/verify/1/da39a3ee5e6b4b0d3255bfef95601890afd80709', '/email/verify/1/:id'],
+    ['/verify/email/f3a9c1d27be84450a1', '/verify/email/:id'],
+    ['/resetPassword/f3a9c1d27be84450a1', '/resetPassword/:id'],
     ['/verify/success', '/verify/success'],
     ['/blog/abc123def456', '/blog/abc123def456'],
   ]) {
