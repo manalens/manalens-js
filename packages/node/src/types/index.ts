@@ -8,8 +8,8 @@ export type PropertyValue = string | number | boolean | null;
 export type Properties = Record<string, PropertyValue>;
 
 // Keep these lists equal to the collector's (the contract test checks it).
-export const APP_PLATFORMS = ['windows', 'macos', 'linux', 'web', 'android', 'ios', 'ps5', 'xbox_series', 'xbox_one', 'switch', 'switch2', 'other'] as const;
-export const APP_STOREFRONTS = ['steam', 'itch', 'epic', 'gog', 'app_store', 'play', 'psn', 'xbox', 'nintendo', 'other'] as const;
+export const APP_PLATFORMS = ['windows', 'macos', 'linux', 'web', 'ps5', 'xbox_series', 'xbox_one', 'switch', 'switch2', 'other'] as const;
+export const APP_STOREFRONTS = ['steam', 'itch', 'epic', 'gog', 'app_store', 'psn', 'xbox', 'nintendo', 'other'] as const;
 export const APP_ENGINES = ['godot', 'unity', 'unreal', 'other'] as const;
 /** `context.app.device`: a device the user agent cannot show (P-2882). Reports show it as Device; `platform` stays the OS. */
 export const APP_DEVICES = ['steam_deck'] as const;

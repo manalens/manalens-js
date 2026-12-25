@@ -12,8 +12,8 @@
  * would make the collector refuse every event, so the SDK drops it with a
  * console warning and sends plain web events.
  */
-export const appPlatforms = ['windows', 'macos', 'linux', 'web', 'android', 'ios', 'ps5', 'xbox_series', 'xbox_one', 'switch', 'switch2', 'other'] as const;
-export const appStorefronts = ['steam', 'itch', 'epic', 'gog', 'app_store', 'play', 'psn', 'xbox', 'nintendo', 'other'] as const;
+export const appPlatforms = ['windows', 'macos', 'linux', 'web', 'ps5', 'xbox_series', 'xbox_one', 'switch', 'switch2', 'other'] as const;
+export const appStorefronts = ['steam', 'itch', 'epic', 'gog', 'app_store', 'psn', 'xbox', 'nintendo', 'other'] as const;
 export const appEngines = ['godot', 'unity', 'unreal', 'other'] as const;
 /** A device the user agent cannot show (P-2882). Reports show it as Device; `platform` stays the OS. */
 export const appDevices = ['steam_deck'] as const;
