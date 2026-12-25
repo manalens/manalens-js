@@ -1,5 +1,11 @@
 # @manalens/web
 
+## 0.25.0
+
+### Minor Changes
+
+- c0e35b7: The platform values `android` and `ios` and the storefront value `play` are removed from `context.app`, because the ingestion API no longer accepts them. Manalens is for PC, console, and web games. The device and the operating system of a phone visitor to your website are still recorded.
+
 ## 0.24.0
 
 ### Minor Changes
