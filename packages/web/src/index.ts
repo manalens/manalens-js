@@ -595,7 +595,8 @@ export class Analytics {
     for (let attempt = 0; ; attempt++) {
       let response: Response;
       try {
-        response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-publishable-key': this.options.publishableKey }, body, credentials: 'omit' });
+        // No redirect: a 307 or 308 would send the ticket or key on to another address.
+        response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-publishable-key': this.options.publishableKey }, body, credentials: 'omit', redirect: 'error' });
       } catch {
         this.logger.log('warn', 'link: network error');
         return { linked: false, status: 0, code: 'NETWORK_ERROR' };

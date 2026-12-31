@@ -131,12 +131,13 @@ const tokenRouteWords = new Set(['reset', 'password', 'verify', 'verification', 
 /**
  * The page path to send: `:id` in place of each identifier or token anywhere
  * after a route word such as `reset` or `verify` (`/reset/MQ/<token>`,
- * `/email/verify/1/<hash>`). Other segments stay.
+ * `/email/verify/1/<hash>`), and of each segment with an email address
+ * anywhere (`/profile/name@example.com`). Other segments stay.
  */
 export function cleanPagePath(path: string): string {
   let afterRoute = false;
   return path.split('/').map(segment => {
-    if (afterRoute && segment && identifierSegment(segment)) return ':id';
+    if (decodings(segment).some(form => emailPattern.test(form)) || (afterRoute && segment && identifierSegment(segment))) return ':id';
     afterRoute ||= nameWords(decode(segment)).some(word => tokenRouteWords.has(word));
     return segment;
   }).join('/');

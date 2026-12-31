@@ -1107,7 +1107,8 @@ snippet against a local collector, including URL sanitization, cookie and
 localStorage identity, and cross-subdomain cookie checks. No Formono or cloud services are needed.
 
 In the page path, each token after a word such as `reset`, `verify`, or `invite`
-becomes `:id` (`/reset-password/:id`). If other paths of your site hold a
+becomes `:id` (`/reset-password/:id`). A path segment with an email address
+always becomes `:id` (`/profile/:id`). If other paths of your site hold a
 secret, add them to `tracking.excludePaths`.
 
 ## Ad and campaign attribution

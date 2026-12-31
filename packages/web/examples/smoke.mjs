@@ -6,6 +6,9 @@ import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
 import { Analytics, DEFAULT_ENDPOINT, errorFingerprint, init, linkWidgetId, outboundLink, storeLink } from '../dist/index.js';
 
+/** The real fetch: browser() puts a fake one in its place. */
+const nodeFetch = globalThis.fetch;
+
 /** Minimal document.cookie emulation: host-only and domain cookies, expiry, public-suffix rejection. */
 function cookieJar({ blocked = false, publicSuffixes = ['com', 'test', 'co.uk'] } = {}) {
   const store = new Map();
@@ -2096,6 +2099,7 @@ test('link(): posts the Steam ticket and the anonymous ID to the endpoint host (
     assert.equal(calls[0].url, 'https://events.manalens.dev/v0/link', 'one host for the CSP');
     assert.equal(calls[0].init.method, 'POST');
     assert.equal(calls[0].init.credentials, 'omit');
+    assert.equal(calls[0].init.redirect, 'error', 'the ticket is not sent on to another address');
     assert.equal(calls[0].init.headers['x-publishable-key'], 'mana_pk_link');
     assert.deepEqual(JSON.parse(calls[0].init.body), { provider: 'steam', ticket: linkTicket, anonymous_id: sdk.getAnonymousId() });
     // Any endpoint is used as it is; apiEndpoint wins.
@@ -4283,6 +4287,11 @@ test('the page path hides a token after a reset or verify word, and keeps other 
   const sent = []; t.mock.method(globalThis, 'fetch', collector(sent));
   for (const [path, expected] of [
     ['/reset-password/f3a9c1d27be84450a1', '/reset-password/:id'],
+    ['/profile/name@example.com', '/profile/:id'],
+    ['/profile/first.last%2Btag%40example.co.uk/settings', '/profile/:id/settings'],
+    ['/u/name%2540example.com', '/u/:id'],
+    ['/@studio/devlog', '/@studio/devlog'],
+    ['/docs/react@18.2.0', '/docs/react@18.2.0'],
     ['/en/verify/eyJhbGciOi.J9abcdefghijklmnop.x1y2z3', '/en/verify/:id'],
     ['/reset/password/abc123def456/', '/reset/password/:id'],
     ['/reset/MQ/c8xq2f-9a7b3c1d5e6f7a8b9c0d', '/reset/MQ/:id'],
@@ -4447,4 +4456,19 @@ test('saved consent and Global Privacy Control: neither a localStorage nor a coo
     sdk.setConsent(true);
     assert.match(sdk.getAnonymousId(), uuid);
   } finally { sdk.destroy(); delete globalThis.navigator.globalPrivacyControl; }
+});
+
+// Last in the file: after a real fetch, a test with mocked timers does not end.
+test('link(): a redirect is refused, and the ticket does not reach the other address', async t => {
+  browser('https://example.com/');
+  t.mock.method(globalThis, 'fetch', nodeFetch);
+  const received = [];
+  const listen = handler => new Promise(resolve => { const server = createServer(handler); server.listen(0, '127.0.0.1', () => resolve(server)); });
+  const other = await listen((request, response) => { received.push(request.url); request.resume(); response.writeHead(200).end('{}'); });
+  const first = await listen((request, response) => { request.resume(); response.writeHead(307, { location: `http://127.0.0.1:${other.address().port}/v0/link` }).end(); });
+  const sdk = make({ publishableKey: 'mana_pk_link', endpoint: `http://127.0.0.1:${first.address().port}` });
+  try {
+    assert.deepEqual(await sdk.link({ provider: 'steam', ticket: linkTicket }), { linked: false, status: 0, code: 'NETWORK_ERROR' });
+    assert.deepEqual(received, []);
+  } finally { sdk.destroy(); for (const server of [first, other]) { server.closeAllConnections(); server.close(); } }
 });
